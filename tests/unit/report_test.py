@@ -352,3 +352,33 @@ def test_huge_hand_over_list_is_cut_and_counted_to_fit_the_telegram_limit(auto_m
     # then
     assert len(message) <= report.MESSAGE_LIMIT
     assert ' more' in message
+
+
+def test_hand_over_title_has_the_open_all_link_when_a_hand_over_has_an_autofill_link(auto_mode, monkeypatch):
+    """Checks that one tap in the report opens every waiting form, when the extension can serve them."""
+    # given
+    monkeypatch.setattr(settings, 'PHONE_ASSIST_BASE_URL', 'https://example.org/apply')
+    monkeypatch.setattr(settings, 'PHONE_ASSIST_SECRET', 'top-secret')
+    with_autofill = attr.evolve(_hand_over(number=1), signed_link='https://example.org/apply/abc/def')
+    summary = run_command.RunSummary(hand_overs=[with_autofill, _hand_over(number=2)])
+
+    # when
+    lines = report.build_message(summary=summary, run_stats=EMPTY_STATS).splitlines()
+
+    # then
+    assert f'<b>Apply by hand · <a href="{phone_link.open_all_link()}">📋 review and open</a></b>' in lines
+
+
+def test_hand_over_title_has_no_open_all_link_when_no_hand_over_has_an_autofill_link(auto_mode, monkeypatch):
+    """Checks that the link is not shown when there is nothing for the extension to open."""
+    # given
+    monkeypatch.setattr(settings, 'PHONE_ASSIST_BASE_URL', 'https://example.org/apply')
+    monkeypatch.setattr(settings, 'PHONE_ASSIST_SECRET', 'top-secret')
+    summary = run_command.RunSummary(hand_overs=[_hand_over(number=1)])
+
+    # when
+    lines = report.build_message(summary=summary, run_stats=EMPTY_STATS).splitlines()
+
+    # then
+    assert '<b>Apply by hand</b>' in lines
+    assert 'open all' not in ''.join(lines)

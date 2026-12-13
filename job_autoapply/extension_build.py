@@ -13,6 +13,7 @@ CAPTCHA_FORM_HOSTS = (boards.ASHBY_HOST, boards.LEVER_HOST, boards.LEVER_EU_HOST
 MANIFEST_NAME = 'manifest.json'
 BACKGROUND_NAME = 'background.js'
 CONTENT_NAME = 'content.js'
+OPEN_ALL_NAME = 'open_all.js'
 
 
 def _match_pattern(host: str) -> str:
@@ -31,9 +32,12 @@ def build_manifest(base_url: str) -> dict:
         'manifest_version': 3,
         'name': EXTENSION_NAME,
         'version': EXTENSION_VERSION,
-        'description': "Fills a job application form with the answers prepared on the server. The person solves the captcha and presses Submit.",
+        'description': "Fills a job application form with the answers prepared on the server and can press Submit. The person solves the captcha.",
         'host_permissions': [*form_patterns, _server_match_pattern(base_url=base_url)],
-        'content_scripts': [{'matches': form_patterns, 'js': [CONTENT_NAME], 'run_at': 'document_idle'}],
+        'content_scripts': [
+            {'matches': form_patterns, 'js': [CONTENT_NAME], 'run_at': 'document_idle'},
+            {'matches': [_server_match_pattern(base_url=base_url)], 'js': [OPEN_ALL_NAME], 'run_at': 'document_idle'},
+        ],
         'background': {'service_worker': BACKGROUND_NAME},
     }
 
@@ -58,6 +62,19 @@ def build_content_script() -> str:
             '__ACTION_KINDS__': json.dumps(action_kinds),
             '__OPTION_SEPARATOR__': json.dumps(form_mapper.OPTION_SEPARATOR),
             '__FRAGMENT_KEY__': json.dumps(phone_link.AUTOFILL_FRAGMENT_KEY),
+            '__UPLOAD_IN_PROGRESS_PATTERN__': json.dumps(form_browser.UPLOAD_IN_PROGRESS_PATTERN.pattern),
+            '__HAS_CAPTCHA_SCRIPT__': form_browser.HAS_CAPTCHA_SCRIPT,
+            '__CAPTCHA_SOLVED_SCRIPT__': form_browser.CAPTCHA_SOLVED_SCRIPT,
+        },
+    )
+
+
+def build_open_all_script() -> str:
+    return _fill_template(
+        template=(TEMPLATES_DIR / 'open_all.template.js').read_text(encoding='utf-8'),
+        values={
+            '__START_LINK_ATTRIBUTE__': json.dumps(phone_link.START_LINK_ATTRIBUTE),
+            '__OPEN_FORMS_BUTTON_ID__': json.dumps(phone_link.OPEN_FORMS_BUTTON_ID),
         },
     )
 
@@ -70,8 +87,9 @@ def build_background_script(base_url: str) -> str:
 
 
 def build_extension(out_dir: pathlib.Path, base_url: str) -> None:
-    """Write the three files of the extension into the folder; the person loads the folder in the browser."""
+    """Write the four files of the extension into the folder; the person loads the folder in the browser."""
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / MANIFEST_NAME).write_text(json.dumps(build_manifest(base_url=base_url), indent=2) + '\n', encoding='utf-8')
     (out_dir / BACKGROUND_NAME).write_text(build_background_script(base_url=base_url), encoding='utf-8')
     (out_dir / CONTENT_NAME).write_text(build_content_script(), encoding='utf-8')
+    (out_dir / OPEN_ALL_NAME).write_text(build_open_all_script(), encoding='utf-8')

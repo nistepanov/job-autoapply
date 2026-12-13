@@ -28,6 +28,7 @@ NOT_A_FORM_REASON = "apply on the site"
 NO_FORM_LINK_REASON = "apply on the site: the apply link has no known form"
 NOT_AN_ATS_FORM_REASON = "apply on the site: the page is not an application form"
 CAPTCHA_REASON = "captcha"
+SKIPPED_REASON = "removed by the person"
 UNKNOWN_QUESTION_REASON_PREFIX = "unknown question: "
 FORM_NEEDS_CORRECTIONS_REASON = "the form needs corrections"
 SUBMIT_STARTED_REASON = "submit started, no result recorded"
@@ -170,6 +171,15 @@ def record_sent_by_person(job: models.Job, job_store: store.JobStore) -> None:
     sent = new_application(job=job, mode=models.SubmitMode.AUTO, status=models.ApplicationStatus.SENT, reason=None)
     job_store.save_application(application=sent)
     job_store.mark_sent(job=job)
+
+
+def record_skipped_by_person(job: models.Job, job_store: store.JobStore) -> None:
+    """Record that the person removed the job: the record replaces the hand-over, so the company leaves the cooldown, and the job is never picked again."""
+    skipped = new_application(
+        job=job, mode=models.SubmitMode.AUTO, status=models.ApplicationStatus.MANUAL, reason=SKIPPED_REASON
+    )
+    job_store.save_application(application=skipped)
+    job_store.mark_rejected(job=job, reason=SKIPPED_REASON)
 
 
 def has_prepared_files(job: models.Job) -> bool:

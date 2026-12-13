@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"></head><body>
+<form id="application">
+  <label for="name">Name</label><input id="name" name="name">
+  <label for="cv">Resume</label><input id="cv" name="cv" type="file">
+  <div id="cv-status">Drop your file</div>
+  <button type="submit">Submit application</button>
+</form>
+<script>
+  // The upload ends two seconds after the file is chosen. A send shows no confirmation; it saves what the status said then.
+  document.getElementById('cv').addEventListener('change', () => {
+    const status = document.getElementById('cv-status');
+    status.textContent = 'Uploading…';
+    setTimeout(() => { status.textContent = 'cv.pdf'; }, 2000);
+  });
+  document.getElementById('application').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const sends = JSON.parse(localStorage.getItem('sends') || '[]');
+    sends.push(document.getElementById('cv-status').textContent);
+    localStorage.setItem('sends', JSON.stringify(sends));
+  });
+</script>
+</body></html>

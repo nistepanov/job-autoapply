@@ -4,7 +4,7 @@ import threading
 import httpx
 import pytest
 
-from job_autoapply import models, phone_link, phone_server, settings
+from job_autoapply import autofill, models, phone_link, phone_server, settings
 
 PREFIX = '/apply'
 JOB = models.Job(
@@ -25,6 +25,8 @@ class FakeAutofill:
 
     def __init__(self) -> None:
         self.sent: list[str] = []
+        self.skipped: list[str] = []
+        self.forms: list[autofill.WaitingForm] = []
 
     def fill_payload(self, job_key: str) -> dict | None:
         return FILL_PAYLOAD if job_key == JOB.key else None
@@ -37,6 +39,15 @@ class FakeAutofill:
             return False
         self.sent.append(job_key)
         return True
+
+    def skip(self, job_key: str) -> bool:
+        if job_key != JOB.key:
+            return False
+        self.skipped.append(job_key)
+        return True
+
+    def waiting_forms(self) -> list[autofill.WaitingForm]:
+        return self.forms
 
 
 @pytest.fixture
@@ -137,3 +148,93 @@ def test_every_route_works_when_the_public_address_has_no_path(start_server, aut
     assert fill.json() == FILL_PAYLOAD
     assert sent.status_code == 200
     assert autofill_service.sent == [JOB.key]
+
+
+def _open_all_path() -> str:
+    return phone_link.open_all_link().removeprefix('https://example.org')
+
+
+def test_open_all_page_lists_each_job_with_its_posting_a_remove_button_and_escaped_text(server, autofill_service):
+    """Checks the review list: start address for the extension, posting link, remove button, and no markup from a name."""
+    # given
+    autofill_service.forms = [
+        autofill.WaitingForm(
+            company='Globex <b>',
+            title='Engineer & Co',
+            job_url='https://jobs.example.org/1?x=1&y=2',
+            signed_link='https://example.org/apply/a/b',
+        ),
+        autofill.WaitingForm(
+            company='Initech', title='Analyst', job_url='https://jobs.example.org/2', signed_link='https://example.org/apply/c/d'
+        ),
+    ]
+
+    # when
+    response = httpx.get(f'{server}{_open_all_path()}')
+
+    # then
+    assert response.status_code == 200
+    assert 'Forms that wait for you: <span id="count">2</span>.' in response.text
+    assert (
+        '<li data-autoapply-start="https://example.org/apply/a/b/go">'
+        '<a href="https://jobs.example.org/1?x=1&amp;y=2" target="_blank" rel="noopener">Globex &lt;b&gt; — Engineer &amp; Co</a> '
+        '<button type="button" data-skip="https://example.org/apply/a/b/skip" title="Remove">✕</button></li>'
+    ) in response.text
+    assert 'data-skip="https://example.org/apply/c/d/skip"' in response.text
+    assert '<button type="button" id="autoapply-open-forms">Open the forms</button>' in response.text
+
+
+def test_open_all_page_with_no_forms_says_that_none_wait(server):
+    """Checks that an empty list gives a clear page and no empty list element."""
+    # when
+    response = httpx.get(f'{server}{_open_all_path()}')
+
+    # then
+    assert response.status_code == 200
+    assert '<p>No forms wait for you.</p>' in response.text
+    assert '<ol>' not in response.text
+
+
+def test_open_all_route_is_not_found_for_a_job_link_and_for_a_bad_signature(server, autofill_service):
+    """Checks that a link of one job cannot open the list of all jobs, and that a link we did not sign opens nothing."""
+    # given
+    autofill_service.forms = [
+        autofill.WaitingForm(
+            company='Globex', title='Engineer', job_url='https://jobs.example.org/x', signed_link='https://example.org/apply/x/y'
+        )
+    ]
+    job_path = _link_path('https://example.org')
+    bad_signature_path = _open_all_path()[:-8] + '0000/all'
+
+    # then
+    assert httpx.get(f'{server}{job_path}/all').status_code == 404
+    assert httpx.get(f'{server}{bad_signature_path}').status_code == 404
+
+
+def test_skip_with_a_good_signature_asks_the_service_and_answers_ok(server, autofill_service):
+    """Checks that the remove button of the page reaches the service."""
+    # when
+    response = httpx.post(f'{server}{_link_path("https://example.org")}/skip')
+
+    # then
+    assert response.status_code == 200
+    assert response.json() == {'ok': True}
+    assert autofill_service.skipped == [JOB.key]
+
+
+@pytest.mark.parametrize('problem', ['bad signature', 'unknown job'])
+def test_skip_of_a_bad_link_or_an_unknown_job_is_not_found(server, autofill_service, problem):
+    """Checks that only a signed link of a known job removes a job."""
+    # given
+    path = _link_path('https://example.org')
+    if problem == 'bad signature':
+        path = path[:-4] + '0000'
+    else:
+        path = phone_link.link_for(job_key='other|job').removeprefix('https://example.org')
+
+    # when
+    response = httpx.post(f'{server}{path}/skip')
+
+    # then
+    assert response.status_code == 404
+    assert autofill_service.skipped == []

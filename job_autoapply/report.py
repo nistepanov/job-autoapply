@@ -9,6 +9,7 @@ MAX_TITLE_CHARACTERS = 50
 MAX_URL_CHARACTERS = 300
 SEPARATOR = ' · '
 AUTOFILL_LINK_TEXT = '✍️ autofill'
+OPEN_ALL_LINK_TEXT = '📋 review and open'
 
 LLM_LIMIT_REASON = 'LLM limit reached'
 LLM_ERRORS_REASON = 'LLM errors'
@@ -56,9 +57,17 @@ def _hand_over_line(item: run_command.ManualJob) -> str:
     if item.signed_link is None:
         return line
     # The server sends the person on to the form, as only it knows the form link of each career site
-    autofill_url = f'{item.signed_link}/{phone_link.AUTOFILL_START_NAME}'
+    autofill_url = phone_link.start_link(signed_link=item.signed_link)
     autofill_anchor = f'<a href="{html.escape(autofill_url)}">{AUTOFILL_LINK_TEXT}</a>'
     return f'{line}{SEPARATOR}{autofill_anchor}'
+
+
+def _hand_over_title(hand_overs: list[run_command.ManualJob]) -> str:
+    """Give the section title; it has the link that opens all forms when the person has at least one autofill link."""
+    open_all_link = phone_link.open_all_link()
+    if open_all_link is None or not any(item.signed_link is not None for item in hand_overs):
+        return 'Apply by hand'
+    return f'Apply by hand{SEPARATOR}<a href="{html.escape(open_all_link)}">{OPEN_ALL_LINK_TEXT}</a>'
 
 
 def _manual_line(item: run_command.ManualJob) -> str:
@@ -145,7 +154,7 @@ def _render(summary: run_command.RunSummary, run_stats: stats.Stats, line_limit:
             limit=line_limit,
         ),
         _list_section(
-            title='Apply by hand',
+            title=_hand_over_title(hand_overs=summary.hand_overs),
             lines=[_hand_over_line(item=item) for item in summary.hand_overs],
             limit=min(line_limit, settings.MAX_HAND_OVERS_PER_RUN),
         ),

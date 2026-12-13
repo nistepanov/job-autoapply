@@ -107,7 +107,7 @@ The form system and `AUTO_SUBMIT_SOURCES` determine which applications the serve
 | Form system | What happens |
 |---|---|
 | Greenhouse, Teamtailor, Breezy HR, Manatal | Prepared and filled by the server when listed in `AUTO_SUBMIT_SOURCES`, and sent in `auto` mode. Greenhouse also needs the Gmail settings for its e-mail code. |
-| Ashby, Lever, Workable | Always a captcha. Prepared for the Chrome extension; you solve the captcha and press Submit. |
+| Ashby, Lever, Workable | Always a captcha. Prepared for the Chrome extension; you solve the captcha, and the extension can press Submit. |
 | Factorial, Pinpoint | The same, but not tested on live forms yet. Until you list them, their jobs wait. |
 
 Switch on a new form system while `SUBMIT_MODE=dry_run`: add it to `AUTO_SUBMIT_SOURCES`, and the next run prepares
@@ -149,13 +149,17 @@ flowchart LR
 
 **In your browser** (assisted applications). The career sites of Ashby, Lever and Workable refuse a form sent from the
 server's browser, even when a person solved the captcha. So the night run prepares everything, and a Chrome extension
-fills the form in your own browser. The extension fills the fields; you solve the captcha and press Submit.
+fills the form in your own browser. The extension fills the fields; you solve the captcha and press Submit. With
+`AUTOFILL_SUBMIT_ENABLED=true` the extension presses Submit itself when every planned answer went in, so you only solve
+the captcha. The "review and open" link of the report shows the waiting jobs with links to their postings. Remove the
+ones you do not want with ✕: they never come back. "Open the forms" then opens the rest, each in its own tab. A form
+starts when you open its tab, and its tab closes after the send is recorded, so the next form shows.
 
 ```mermaid
 flowchart LR
     link("📨 Link in<br/>the report") --> page("🌐 The form opens<br/>in your Chrome")
     page --> fill("🧩 The extension<br/>fills the fields")
-    fill --> you("🙋 You solve the captcha<br/>and press Submit")
+    fill --> you("🙋 You solve<br/>the captcha")
     you --> saved("✅ The server<br/>marks it sent")
     classDef step fill:#eef2ff,stroke:#6366f1,color:#1e1b4b
     classDef you fill:#ecfdf5,stroke:#10b981,color:#064e3b
@@ -247,6 +251,7 @@ Set them in `data/secrets.env`. Durations are in seconds. The full list with def
 | `LLM_PROVIDER`, `LLM_MODEL`, ... | `claude_cli` | The LLM; see "Choose the LLM". |
 | `MAIL_SUMMARY_LANGUAGE` | English | The language of the one-line mail summary in Telegram. |
 | `PHONE_ASSIST_BASE_URL`, `PHONE_ASSIST_SECRET` | empty | The public address of the server and the key that signs the autofill links. Both are needed for the extension. |
+| `AUTOFILL_SUBMIT_ENABLED` | false | The extension presses Submit when every planned answer went in. You still solve the captcha. |
 
 Each LLM call uses your subscription limits or costs money, so raise the per-run limits slowly.
 

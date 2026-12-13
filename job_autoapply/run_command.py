@@ -15,6 +15,7 @@ import httpx
 from . import (
     applications,
     ats_forms,
+    autofill,
     collectors,
     company_size,
     email_code,
@@ -484,10 +485,7 @@ def manual_job_of(application: models.Application, signed_link: str | None = Non
 
 def signed_link_of_prepared_job(job_key: str) -> str | None:
     """Return the signed link of a job with its plan, fields and CV saved, or None when the phone flow is off or one is missing."""
-    job_dir = applications.files_dir(job_key=job_key)
-    autofill_file_names = (applications.FORM_PLAN_NAME, applications.FORM_FIELDS_NAME, applications.CV_PDF_NAME)
-    has_autofill_data = all((job_dir / name).is_file() for name in autofill_file_names)
-    return phone_link.link_for(job_key=job_key) if has_autofill_data else None
+    return phone_link.link_for(job_key=job_key) if autofill.has_autofill_data(job_key=job_key) else None
 
 
 def prepare_and_hand_over(

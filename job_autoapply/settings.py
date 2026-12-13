@@ -96,3 +96,5 @@ INPUTS_DIR = pathlib.Path(_inputs_dir) if _inputs_dir else None
 PHONE_ASSIST_BASE_URL = _env('PHONE_ASSIST_BASE_URL', '')
 PHONE_ASSIST_SECRET = _env('PHONE_ASSIST_SECRET', '')
 PHONE_ASSIST_PORT = int(_env('PHONE_ASSIST_PORT', '8090'))
+# The extension presses Submit itself when it filled the whole plan; the person still solves the captcha
+AUTOFILL_SUBMIT_ENABLED = _env('AUTOFILL_SUBMIT_ENABLED', 'false').lower() == 'true'

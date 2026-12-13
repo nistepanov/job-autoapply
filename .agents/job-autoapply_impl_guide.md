@@ -803,8 +803,8 @@ refuse the form even when a person solved the captcha: it sees that the browser 
 browser.
 
 - **Night preparation.** With the feature on, the run prepares the best few captcha jobs completely: tailored CV,
-  letter, and a form plan. Only a few, because each one costs several LLM calls and the person can send only a handful
-  of forms in a morning anyway. The cap counts the jobs tried, not the jobs handed over, so a job that fails does not
+  letter, and a form plan. Only a few (the hand-over cap), because each one costs several LLM calls and the calls share
+  the owner's subscription limit. The cap counts the jobs tried, not the jobs handed over, so a job that fails does not
   buy extra LLM work. Preparation follows the same failure rules as the normal prepare stage (failures in a row, the
   LLM limit, the run deadline). The company cooldown and vacancy checks run before any LLM work.
 - **The saved plan.** The form is opened without a visible window, read, and planned with the same steps and checks as
@@ -827,7 +827,9 @@ Captcha sites refuse a form that comes from the server's automated browser, even
 The person will not type long forms by hand. So the form is filled by an extension in the person's own Chrome, like a
 password manager or any job-application autofill tool. The person solves the captcha and presses Submit.
 
-- **Scope.** It fills the fields only; the person solves the captcha and clicks submit. It runs only on the career hosts of the captcha sources and talks only to the configured server host.
+- **Scope.** It fills the fields and, when the server allows it, presses Submit. It never touches the captcha: the
+  person solves it. It runs only on the career hosts of the captcha sources and on the configured server's own pages,
+  and talks only to the configured server host.
 - **Night work.** Unchanged: with the public address and the secret set, the run prepares the top captcha jobs and
   saves the form plan. It now also saves the label and kind of every field it read, because another browser has to find
   the planned fields by what the person sees, not by the ids of the server's reader.
@@ -838,8 +840,28 @@ password manager or any job-application autofill tool. The person solves the cap
   removed answers with a short page and opens nothing.
 - **Server routes.** All are signed like the report link. The start route is above. One gives the planned actions (with label and value;
   skipped fields left out) and the files as base64, and nothing else, because the extension reads only these; it answers not found for a bad signature, a job that is not handed
-  over, or a job without plan or files. The other records that the person sent the form. It reuses the way an assisted
-  send is recorded, deletes the job files and sends a short Telegram line. A repeated call changes nothing.
+  over, or a job without plan or files. Another records that the person sent the form. It reuses the way an assisted
+  send is recorded, deletes the job files and sends a short Telegram line. A repeated call changes nothing. The list
+  route shows all waiting captcha forms that have their data, best score first. It is signed with a fixed name in place
+  of a job key, so the link of one job cannot open it. A skip route removes one waiting job (see the next point).
+- **Review and open.** The title of the hand-over list in the report links to the list route. The page shows each job
+  with a link to its posting and a cross, because the person first removes the jobs they do not want. The cross posts
+  to the skip route from the page itself, and the page drops the job only when the server agreed. A skipped job is
+  rejected with its own reason, so no run picks it again, and its files are deleted. Its hand-over record is replaced
+  by a manual record with that reason, so its company leaves the cooldown: nothing was sent there. Nothing opens on
+  page load. An extension script on the server's pages waits for the open button and then sends the start links that
+  are left on the page to the background, once. The background accepts only a request from the server's page and
+  only start links of the server, all or none. The tabs open right after the list, in its order, and only the first
+  one is shown.
+- **One form at a time.** A form in a background tab does nothing until the person shows the tab: the browser slows
+  the timers of hidden tabs, and a captcha there could expire before the person comes. After a recorded send, the
+  background closes the tab after a short pause, so the browser shows the next form.
+- **Pressing Submit.** The fill data carries a flag from a server setting (off by default), so the owner can turn it
+  off without a new extension build. The extension presses Submit only when every planned answer went in and no
+  required field is empty: a changed form or a missing answer leaves Submit to the person. Before the click it does
+  what the assisted server send does: it waits for a background upload to end and for the person to solve a captcha
+  that shows before the click, and picks the button the same way. It presses once per job and tab, so a form that comes
+  back after a refused send stays with the person and cannot loop.
 - **The extension is generated.** A command builds it from templates plus the server's own in-page reader and its
   confirmation patterns, so the two read forms and recognise a result the same way. The browser forbids remote code, so
   everything runs from the bundled file. The content script cannot call another origin, so a background script fetches

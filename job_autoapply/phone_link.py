@@ -10,6 +10,11 @@ SIGNATURE_LENGTH = 32
 AUTOFILL_FRAGMENT_KEY = 'autoapply'
 FILL_DATA_NAME = 'fill.json'
 AUTOFILL_START_NAME = 'go'
+START_LINK_ATTRIBUTE = 'data-autoapply-start'
+OPEN_FORMS_BUTTON_ID = 'autoapply-open-forms'
+OPEN_ALL_NAME = 'all'
+# The list link is signed like a job link, with this fixed name in place of a job key
+OPEN_ALL_KEY = 'open-all'
 
 
 def _signature(job_key: str) -> str:
@@ -48,3 +53,14 @@ def autofill_link(apply_url: str, signed_link: str) -> str:
     """Return the apply link with the address of the fill data in its fragment; the browser never sends a fragment."""
     page_url = urllib.parse.urldefrag(apply_url).url
     return f'{page_url}#{AUTOFILL_FRAGMENT_KEY}={signed_link}/{FILL_DATA_NAME}'
+
+
+def start_link(signed_link: str) -> str:
+    """Return the address that sends the person on to the form of a job."""
+    return f'{signed_link}/{AUTOFILL_START_NAME}'
+
+
+def open_all_link() -> str | None:
+    """Return the address of the page that lists all waiting forms, or None when the flow is off."""
+    signed_link = link_for(job_key=OPEN_ALL_KEY)
+    return f'{signed_link}/{OPEN_ALL_NAME}' if signed_link is not None else None

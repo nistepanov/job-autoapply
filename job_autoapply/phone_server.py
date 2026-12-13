@@ -1,3 +1,4 @@
+import html
 import http.server
 import json
 import logging
@@ -13,6 +14,7 @@ log = logging.getLogger(__name__)
 LOCAL_HOST = '127.0.0.1'
 TELEGRAM_TIMEOUT_SECONDS = 30
 SENT_SEGMENT = 'sent'
+SKIP_SEGMENT = 'skip'
 # token, signature and the route name
 ROUTE_SEGMENT_COUNT = 3
 
@@ -24,12 +26,59 @@ PAGE_TEMPLATE = """<!doctype html>
 """
 
 
+# The page itself removes a job, as it posts to its own server
+SKIP_SCRIPT = """
+document.querySelectorAll('[data-skip]').forEach((button) => {
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    const response = await fetch(button.dataset.skip, {method: 'POST', cache: 'no-store'}).catch(() => null);
+    if (response === null || !response.ok) {
+      button.disabled = false;
+      return;
+    }
+    button.closest('li').remove();
+    document.getElementById('count').textContent = document.querySelectorAll('li').length;
+  });
+});
+"""
+
+
+def _open_all_item(form: autofill.WaitingForm) -> str:
+    start = phone_link.start_link(signed_link=form.signed_link)
+    skip = f'{form.signed_link}/{SKIP_SEGMENT}'
+    return (
+        f'<li {phone_link.START_LINK_ATTRIBUTE}="{html.escape(start)}">'
+        f'<a href="{html.escape(form.job_url)}" target="_blank" rel="noopener">'
+        f'{html.escape(form.company)} — {html.escape(form.title)}</a> '
+        f'<button type="button" data-skip="{html.escape(skip)}" title="Remove">✕</button></li>'
+    )
+
+
+def open_all_body(forms: list[autofill.WaitingForm]) -> str:
+    """Write the page body: the waiting jobs to review and a button for the extension to open the rest."""
+    if not forms:
+        return '<p>No forms wait for you.</p>'
+    items = ''.join(_open_all_item(form=form) for form in forms)
+    return (
+        f'<p>Forms that wait for you: <span id="count">{len(forms)}</span>. '
+        'Remove the jobs you do not want with ✕, then open the rest.</p>'
+        f'<ol>{items}</ol>'
+        f'<p><button type="button" id="{phone_link.OPEN_FORMS_BUTTON_ID}">Open the forms</button> '
+        'The button needs the autofill extension.</p>'
+        f'<script>{SKIP_SCRIPT}</script>'
+    )
+
+
 class AutofillService(typing.Protocol):
     def fill_payload(self, job_key: str) -> dict | None: ...
 
     def form_link(self, job_key: str) -> str | None: ...
 
     def record_sent(self, job_key: str) -> bool: ...
+
+    def skip(self, job_key: str) -> bool: ...
+
+    def waiting_forms(self) -> list[autofill.WaitingForm]: ...
 
 
 def make_handler(autofill_service: AutofillService, prefix: str) -> type[http.server.BaseHTTPRequestHandler]:
@@ -45,6 +94,8 @@ def make_handler(autofill_service: AutofillService, prefix: str) -> type[http.se
                 self._send_fill_data(segments=segments)
             elif segments[2] == phone_link.AUTOFILL_START_NAME:
                 self._redirect_to_form(segments=segments)
+            elif segments[2] == phone_link.OPEN_ALL_NAME:
+                self._send_open_all(segments=segments)
             else:
                 self._send_not_found()
 
@@ -52,6 +103,9 @@ def make_handler(autofill_service: AutofillService, prefix: str) -> type[http.se
             segments = self._segments(path=urllib.parse.urlsplit(self.path).path)
             if segments is not None and segments[2] == SENT_SEGMENT:
                 self._record_sent(segments=segments)
+                return
+            if segments is not None and segments[2] == SKIP_SEGMENT:
+                self._skip(segments=segments)
                 return
             self._send_not_found()
 
@@ -70,6 +124,12 @@ def make_handler(autofill_service: AutofillService, prefix: str) -> type[http.se
                 return
             self._send_bytes(status=200, content_type='application/json', body=json.dumps(payload).encode('utf-8'))
 
+        def _send_open_all(self, segments: list[str]) -> None:
+            if phone_link.job_key_from(token=segments[0], signature=segments[1]) != phone_link.OPEN_ALL_KEY:
+                self._send_not_found()
+                return
+            self._send_page(status=200, body=open_all_body(forms=autofill_service.waiting_forms()))
+
         def _redirect_to_form(self, segments: list[str]) -> None:
             job_key = phone_link.job_key_from(token=segments[0], signature=segments[1])
             location = autofill_service.form_link(job_key=job_key) if job_key is not None else None
@@ -81,6 +141,13 @@ def make_handler(autofill_service: AutofillService, prefix: str) -> type[http.se
         def _record_sent(self, segments: list[str]) -> None:
             job_key = phone_link.job_key_from(token=segments[0], signature=segments[1])
             if job_key is None or not autofill_service.record_sent(job_key=job_key):
+                self._send_not_found()
+                return
+            self._send_bytes(status=200, content_type='application/json', body=json.dumps({'ok': True}).encode('utf-8'))
+
+        def _skip(self, segments: list[str]) -> None:
+            job_key = phone_link.job_key_from(token=segments[0], signature=segments[1])
+            if job_key is None or not autofill_service.skip(job_key=job_key):
                 self._send_not_found()
                 return
             self._send_bytes(status=200, content_type='application/json', body=json.dumps({'ok': True}).encode('utf-8'))
@@ -112,11 +179,11 @@ def make_handler(autofill_service: AutofillService, prefix: str) -> type[http.se
     return Handler
 
 
-def find_assist_job(job_key: str) -> models.Job | None:
-    """Look the job up in the list for assisted apply; the store is opened per call, as it is bound to its thread."""
+def list_assist_jobs() -> list[models.Job]:
+    """List the jobs for assisted apply; the store is opened per call, as it is bound to its thread."""
     job_store = store.JobStore(path=settings.DB_PATH)
     try:
-        return next((job for job in submit_command.assist_jobs(job_store=job_store) if job.key == job_key), None)
+        return submit_command.assist_jobs(job_store=job_store)
     finally:
         job_store.close()
 
@@ -140,7 +207,9 @@ def serve() -> None:
     """Run the phone server until it is stopped."""
     if not phone_link.is_enabled():
         raise SystemExit("PHONE_ASSIST_BASE_URL and PHONE_ASSIST_SECRET must be set")
-    autofill_service = autofill.Autofill(open_store=open_store, find_job=find_assist_job, notify=send_telegram_message)
+    autofill_service = autofill.Autofill(
+        open_store=open_store, waiting_jobs=list_assist_jobs, notify=send_telegram_message
+    )
     handler = make_handler(autofill_service=autofill_service, prefix=url_prefix())
     with http.server.ThreadingHTTPServer((LOCAL_HOST, settings.PHONE_ASSIST_PORT), handler) as server:
         log.info("phone server started port=%s", settings.PHONE_ASSIST_PORT)

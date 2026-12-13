@@ -86,7 +86,8 @@ Do not close the window before the confirmation appears. If the import step fail
 
 These career sites refuse a form sent from the server's automated browser, even when you solved the captcha. So the
 night run prepares the best captcha jobs (CV, letter, saved form plan), and a Chrome extension on your laptop fills the
-form for you. You solve the captcha and press Submit yourself. The report line of each hand-over has an "autofill" link.
+form for you. You solve the captcha. The report line of each hand-over has an "autofill" link. The list title has a
+"review and open" link: a page with all waiting jobs, where you remove the ones you do not want and open the rest.
 
 It needs the same two settings as the phone server: `PHONE_ASSIST_SECRET` and `PHONE_ASSIST_BASE_URL`, both in
 `secrets.env` (see the next section, also for the tunnel). The phone server must run, because it gives the answers to the extension.
@@ -101,7 +102,13 @@ Build and load the extension on the laptop:
 Then tap the autofill link of a job in the Telegram report on the laptop. The page opens, the extension fills it and
 shows a banner with the number of filled fields and the required fields that are left for you. Solve the captcha and
 press Submit. When the confirmation appears, the extension tells the server, which records the job as sent, deletes its
-files and sends a short Telegram line. If the confirmation is not recognised, press "I sent it" in the banner.
+files and sends a short Telegram line. The tab then closes. If the confirmation is not recognised, press "I sent it" in
+the banner.
+
+To send with one action per form, put `AUTOFILL_SUBMIT_ENABLED=true` in `secrets.env` and restart the phone server.
+The extension then presses Submit itself when every planned answer went in, and you only solve the captcha. Open the
+"review and open" link, remove the jobs you do not want with ✕ and press "Open the forms". The forms open in tabs, and
+each one starts when you open its tab. A form with a missing answer still waits for you to press Submit.
 
 ## Phone server
 

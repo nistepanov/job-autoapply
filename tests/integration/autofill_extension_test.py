@@ -16,14 +16,40 @@ CONFIRMATION_WAIT_MS = 1_000
 CHROME_STUB = """
 window.chrome = {runtime: {sendMessage: (message) => window.recordMessage(message)}};
 """
+# The page starts as a background tab; the test shows it with the fake state and the event the browser fires
+HIDDEN_TAB_SCRIPT = """
+window.fakeVisibility = 'hidden';
+Object.defineProperty(document, 'visibilityState', {get: () => window.fakeVisibility});
+"""
+SHOW_TAB_SCRIPT = "() => { window.fakeVisibility = 'visible'; document.dispatchEvent(new Event('visibilitychange')); }"
+SERVER_URL = 'https://autofill.example.org/apply'
+BACKGROUND_STUB = """() => {
+    window.calls = [];
+    window.chrome = {
+        runtime: {onMessage: {addListener: (listener) => { window.listener = listener; }}},
+        tabs: {
+            create: async (properties) => { window.calls.push(['create', properties]); },
+            remove: async (tabId) => { window.calls.push(['remove', tabId]); },
+        },
+    };
+    window.fetch = async (url, options) => {
+        window.calls.push([url, options.method || 'GET']);
+        return {ok: true, status: 200, json: async () => ({company: 'Globex'})};
+    };
+}"""
+ASK_BACKGROUND_SCRIPT = '([message, sender]) => new Promise((resolve) => window.listener(message, sender, resolve))'
+# The background script closes the tab of a sent form after a short pause
+TAB_CLOSE_WAIT_MS = 5_000
+SENDS_SCRIPT = "() => JSON.parse(localStorage.getItem('sends') || '[]')"
 
 
 def _action(field_id: str, label: str, action: str, value: str = '') -> dict:
     return {'field_id': field_id, 'label': label, 'action': action, 'value': value}
 
 
-def _payload(actions: list[dict]) -> dict:
-    return {'actions': actions, 'files': {'cv': {'name': 'cv.pdf', 'base64': base64.b64encode(CV_BYTES).decode('ascii')}}}
+def _payload(actions: list[dict], submit: bool) -> dict:
+    files = {'cv': {'name': 'cv.pdf', 'base64': base64.b64encode(CV_BYTES).decode('ascii')}}
+    return {'actions': actions, 'files': files, 'submit': submit}
 
 
 class Extension:
@@ -69,8 +95,8 @@ def page():
         chromium.close()
 
 
-def _make_extension(page: sync_api.Page, actions: list[dict]) -> Extension:
-    return Extension(page=page, payload=_payload(actions=actions))
+def _make_extension(page: sync_api.Page, actions: list[dict], submit: bool = False) -> Extension:
+    return Extension(page=page, payload=_payload(actions=actions, submit=submit))
 
 
 def test_greenhouse_like_form_is_filled_and_the_banner_lists_the_required_field_left_for_the_person(page, form_server):
@@ -398,36 +424,223 @@ def test_i_sent_it_button_records_once_even_when_pressed_twice(page, form_server
     assert form_server.posts == []
 
 
+def _load_background_script(page: sync_api.Page) -> None:
+    page.goto('about:blank')
+    page.evaluate(BACKGROUND_STUB)
+    page.add_script_tag(content=extension_build.build_background_script(base_url=SERVER_URL))
+
+
+def _ask_background(page: sync_api.Page, message: dict, sender: dict) -> dict:
+    return page.evaluate(ASK_BACKGROUND_SCRIPT, [message, sender])
+
+
 def test_background_script_fetches_and_posts_only_for_the_configured_host(page):
     """Checks the host check, the fetch of the answers and that a sent report is posted to the matching sent address."""
     # given
-    server_url = 'https://autofill.example.org/apply'
-    page.goto('about:blank')
-    page.evaluate(
-        """() => {
-            window.calls = [];
-            window.chrome = {runtime: {onMessage: {addListener: (listener) => { window.listener = listener; }}}};
-            window.fetch = async (url, options) => {
-                window.calls.push([url, options.method || 'GET']);
-                return {ok: true, status: 200, json: async () => ({company: 'Globex'})};
-            };
-        }"""
-    )
-    page.add_script_tag(content=extension_build.build_background_script(base_url=server_url))
-    ask = '(message) => new Promise((resolve) => window.listener(message, {}, resolve))'
+    _load_background_script(page)
 
     # when
-    fetched = page.evaluate(ask, {'type': 'fetch-fill', 'url': f'{server_url}/t/s/fill.json'})
-    sent = page.evaluate(ask, {'type': 'sent', 'url': f'{server_url}/t/s/fill.json'})
-    foreign = page.evaluate(ask, {'type': 'fetch-fill', 'url': 'https://other.example.com/apply/t/s/fill.json'})
-    wrong_path = page.evaluate(ask, {'type': 'fetch-fill', 'url': f'{server_url}/t/s/other'})
+    fetched = _ask_background(page, {'type': 'fetch-fill', 'url': f'{SERVER_URL}/t/s/fill.json'}, {})
+    sent = _ask_background(page, {'type': 'sent', 'url': f'{SERVER_URL}/t/s/fill.json'}, {})
+    foreign = _ask_background(page, {'type': 'fetch-fill', 'url': 'https://other.example.com/apply/t/s/fill.json'}, {})
+    wrong_path = _ask_background(page, {'type': 'fetch-fill', 'url': f'{SERVER_URL}/t/s/other'}, {})
 
     # then
     assert fetched == {'ok': True, 'data': {'company': 'Globex'}}
     assert sent == {'ok': True, 'error': ''}
     assert (foreign['ok'], wrong_path['ok']) == (False, False)
     assert page.evaluate('() => window.calls') == [
-        [f'{server_url}/t/s/fill.json', 'GET'],
-        [f'{server_url}/t/s/sent', 'POST'],
+        [f'{SERVER_URL}/t/s/fill.json', 'GET'],
+        [f'{SERVER_URL}/t/s/sent', 'POST'],
     ]
 
+
+def test_background_script_opens_the_listed_forms_right_after_the_list_and_shows_only_the_first(page):
+    """Checks the tab order and focus, so that closing a sent form shows the next one."""
+    # given
+    _load_background_script(page)
+    list_page = {'url': f'{SERVER_URL}/t/s/all', 'tab': {'id': 7, 'index': 2}}
+    links = [f'{SERVER_URL}/t1/s1/go', f'{SERVER_URL}/t2/s2/go']
+
+    # when
+    answer = _ask_background(page, {'type': 'open-forms', 'urls': links}, list_page)
+
+    # then
+    assert answer == {'ok': True, 'error': ''}
+    assert page.evaluate('() => window.calls') == [
+        ['create', {'url': links[0], 'index': 3, 'active': True}],
+        ['create', {'url': links[1], 'index': 4, 'active': False}],
+    ]
+
+
+def test_background_script_opens_no_form_for_a_foreign_page_or_a_foreign_link(page):
+    """Checks that only the server's own list page opens tabs, and only with the server's start links."""
+    # given
+    _load_background_script(page)
+    links = [f'{SERVER_URL}/t1/s1/go']
+    foreign_page = {'url': 'https://jobs.ashbyhq.com/globex', 'tab': {'id': 7, 'index': 2}}
+    list_page = {'url': f'{SERVER_URL}/t/s/all', 'tab': {'id': 7, 'index': 2}}
+
+    # when
+    from_foreign_page = _ask_background(page, {'type': 'open-forms', 'urls': links}, foreign_page)
+    with_foreign_link = _ask_background(
+        page, {'type': 'open-forms', 'urls': [*links, 'https://other.example.com/apply/t/s/go']}, list_page
+    )
+
+    # then
+    assert (from_foreign_page['ok'], with_foreign_link['ok']) == (False, False)
+    assert page.evaluate('() => window.calls') == []
+
+
+def test_background_script_closes_the_tab_a_moment_after_the_sent_form_is_recorded(page):
+    """Checks that the next form shows by itself after a send, so the person only solves the captcha."""
+    # given
+    _load_background_script(page)
+    form_tab = {'url': 'https://jobs.ashbyhq.com/globex/1', 'tab': {'id': 7, 'index': 3}}
+
+    # when
+    _ask_background(page, {'type': 'sent', 'url': f'{SERVER_URL}/t/s/fill.json'}, form_tab)
+    page.wait_for_function("() => window.calls.some((call) => call[0] === 'remove')", timeout=TAB_CLOSE_WAIT_MS)
+
+    # then
+    assert page.evaluate('() => window.calls') == [[f'{SERVER_URL}/t/s/sent', 'POST'], ['remove', 7]]
+
+
+def test_whole_plan_filled_with_submit_allowed_presses_submit_and_records_the_sent_form(page, form_server):
+    """Checks the one-click flow: the extension presses Submit itself and the confirmation is recorded once."""
+    # given
+    extension = _make_extension(
+        page, [_action('f0', 'Email', 'fill', 'jane@example.com'), _action('f1', 'Resume', 'upload_cv')], submit=True
+    )
+
+    # when
+    extension.open(form_server.url('workable_success_in_page.html'))
+    banner = extension.wait_for_banner_text('Recorded as sent')
+
+    # then
+    assert banner == 'Recorded as sent'
+    assert extension.messages[1:] == [{'type': 'sent', 'url': FILL_URL}]
+
+
+def test_whole_plan_filled_without_submit_allowed_leaves_submit_to_the_person(page, form_server):
+    """Checks that the extension presses Submit only when the server allows it."""
+    # given
+    extension = _make_extension(page, [_action('f0', 'Name', 'fill', 'Jane'), _action('f1', 'Resume', 'upload_cv')])
+
+    # when
+    extension.open(form_server.url('upload_then_submit.html'))
+    extension.wait_for_banner_text('Solve the captcha and press Submit.')
+
+    # then
+    assert page.evaluate(SENDS_SCRIPT) == []
+
+
+def test_required_field_left_empty_leaves_submit_to_the_person(page, form_server):
+    """Checks that a form with a required field that the plan did not fill is never sent by the extension."""
+    # given
+    extension = _make_extension(page, [_action('f0', 'First Name', 'fill', 'Jane')], submit=True)
+
+    # when
+    extension.open(form_server.url('greenhouse_like.html'))
+    banner = extension.wait_for_banner_text('Solve the captcha and press Submit.')
+
+    # then
+    assert 'Still needed from you' in banner
+    assert form_server.posts == []
+
+
+def test_planned_answer_without_a_field_on_the_page_leaves_submit_to_the_person(page, form_server):
+    """Checks that a form that changed after the night plan is not sent with an answer missing."""
+    # given
+    extension = _make_extension(
+        page,
+        [_action('f0', 'Name', 'fill', 'Jane'), _action('f1', 'Resume', 'upload_cv'), _action('f2', 'Phone', 'fill', '123')],
+        submit=True,
+    )
+
+    # when
+    extension.open(form_server.url('upload_then_submit.html'))
+    banner = extension.wait_for_banner_text('Solve the captcha and press Submit.')
+
+    # then
+    assert banner.startswith('Autofill: 2 fields filled.')
+    assert page.evaluate(SENDS_SCRIPT) == []
+
+
+def test_submit_waits_until_the_file_upload_ends(page, form_server):
+    """Checks that the form is not sent while the page still uploads the CV, which would send it without the file."""
+    # given
+    extension = _make_extension(page, [_action('f0', 'Name', 'fill', 'Jane'), _action('f1', 'Resume', 'upload_cv')], submit=True)
+
+    # when
+    extension.open(form_server.url('upload_then_submit.html'))
+    extension.wait_for_banner_text('Submit pressed')
+
+    # then
+    assert page.evaluate(SENDS_SCRIPT) == ['cv.pdf']
+
+
+def test_submit_pressed_by_the_person_while_the_extension_waits_is_not_pressed_again(page, form_server):
+    """Checks that the extension does not send the form a second time when the person was faster."""
+    # given
+    extension = _make_extension(page, [_action('f0', 'Name', 'fill', 'Jane'), _action('f1', 'Resume', 'upload_cv')], submit=True)
+    extension.open(form_server.url('upload_then_submit.html'))
+    extension.wait_for_banner_text('Sending the form')
+
+    # when
+    page.get_by_role('button', name='Submit application').click()
+    extension.wait_for_banner_text('Submit pressed')
+
+    # then
+    assert page.evaluate(SENDS_SCRIPT) == ['Uploading…']
+
+
+def test_form_loaded_again_after_the_extension_pressed_submit_is_not_sent_a_second_time(page, form_server):
+    """Checks that a form that comes back after a refused send waits for the person instead of being sent in a loop."""
+    # given
+    extension = _make_extension(page, [_action('f0', 'Name', 'fill', 'Jane'), _action('f1', 'Resume', 'upload_cv')], submit=True)
+    extension.open(form_server.url('upload_then_submit.html'))
+    extension.wait_for_banner_text('Submit pressed')
+
+    # when
+    page.reload()
+    extension.inject()
+    extension.wait_for_banner_text('Solve the captcha and press Submit.')
+
+    # then
+    assert page.evaluate(SENDS_SCRIPT) == ['cv.pdf']
+
+
+def test_captcha_shown_before_the_click_waits_for_the_person_and_then_the_form_is_sent(page, form_server):
+    """Checks a form with a visible captcha: the extension presses Submit only after the person solved it."""
+    # given
+    extension = _make_extension(page, [_action('f0', 'Name', 'fill', 'Jane')], submit=True)
+    extension.open(form_server.url('captcha_widget_before_submit.html'))
+    extension.wait_for_banner_text('solve the captcha, then the form is sent')
+    is_sent_before_the_captcha = 'Application submitted' in page.inner_text('body')
+
+    # when
+    page.evaluate("() => { document.querySelector('#token').value = 'solved'; }")
+    extension.wait_for_banner_text('Recorded as sent')
+
+    # then
+    assert is_sent_before_the_captcha is False
+    assert extension.messages[1:] == [{'type': 'sent', 'url': FILL_URL}]
+
+
+def test_form_in_a_background_tab_waits_until_the_person_opens_the_tab(page, form_server):
+    """Checks that a hidden tab loads and sends nothing, so its captcha cannot expire before the person comes."""
+    # given
+    page.add_init_script(HIDDEN_TAB_SCRIPT)
+    extension = _make_extension(page, [_action('f0', 'Email', 'fill', 'jane@example.com')], submit=True)
+    extension.open(form_server.url('workable_success_in_page.html'))
+    page.wait_for_timeout(CONFIRMATION_WAIT_MS)
+    messages_while_hidden = list(extension.messages)
+
+    # when
+    page.evaluate(SHOW_TAB_SCRIPT)
+    extension.wait_for_banner_text('Recorded as sent')
+
+    # then
+    assert messages_while_hidden == []
+    assert extension.message_types() == ['fetch-fill', 'sent']

@@ -3,7 +3,7 @@ import json
 import pytest
 
 from job_autoapply import __main__ as main_module
-from job_autoapply import boards, extension_build, form_browser, form_mapper, form_reader
+from job_autoapply import boards, extension_build, form_browser, form_mapper, form_reader, phone_link
 
 BASE_URL = 'https://autofill.example.org/apply'
 FORM_HOST_PATTERNS = [
@@ -14,7 +14,7 @@ FORM_HOST_PATTERNS = [
 ]
 
 
-def test_manifest_gives_the_form_hosts_and_the_server_host_and_runs_the_page_script_on_the_form_hosts_only():
+def test_manifest_gives_the_form_hosts_and_the_server_host_and_runs_each_script_on_its_own_hosts_only():
     """Checks the permissions: the least that is needed, so the extension cannot read other sites."""
     # when
     manifest = extension_build.build_manifest(base_url=BASE_URL)
@@ -23,7 +23,10 @@ def test_manifest_gives_the_form_hosts_and_the_server_host_and_runs_the_page_scr
     assert manifest['manifest_version'] == 3
     assert manifest['name'] == 'Job autoapply autofill'
     assert manifest['host_permissions'] == [*FORM_HOST_PATTERNS, 'https://autofill.example.org/*']
-    assert manifest['content_scripts'] == [{'matches': FORM_HOST_PATTERNS, 'js': ['content.js'], 'run_at': 'document_idle'}]
+    assert manifest['content_scripts'] == [
+        {'matches': FORM_HOST_PATTERNS, 'js': ['content.js'], 'run_at': 'document_idle'},
+        {'matches': ['https://autofill.example.org/*'], 'js': ['open_all.js'], 'run_at': 'document_idle'},
+    ]
     assert manifest['background'] == {'service_worker': 'background.js'}
 
 
@@ -71,13 +74,14 @@ def test_background_script_is_tied_to_the_host_of_the_base_address():
     assert '__' not in background_script
 
 
-def test_build_writes_the_manifest_and_both_scripts(tmp_path):
-    """Checks the three files of the folder that the person loads in the browser."""
+def test_build_writes_the_manifest_and_the_three_scripts(tmp_path):
+    """Checks the four files of the folder that the person loads in the browser."""
     # when
     extension_build.build_extension(out_dir=tmp_path / 'extension', base_url=BASE_URL)
 
     # then
-    assert sorted(path.name for path in (tmp_path / 'extension').iterdir()) == ['background.js', 'content.js', 'manifest.json']
+    names = sorted(path.name for path in (tmp_path / 'extension').iterdir())
+    assert names == ['background.js', 'content.js', 'manifest.json', 'open_all.js']
     assert json.loads((tmp_path / 'extension' / 'manifest.json').read_text())['host_permissions'][-1] == 'https://autofill.example.org/*'
 
 
@@ -97,3 +101,14 @@ def test_build_command_without_an_address_stops(tmp_path):
     with pytest.raises(SystemExit):
         main_module.main(['build-extension', str(tmp_path / 'out'), '--base-url', ''])
     assert not (tmp_path / 'out').exists()
+
+
+def test_build_writes_the_open_all_script_with_the_link_attribute_filled(tmp_path):
+    """Checks that the list script looks for the same attribute that the server puts on the links."""
+    # when
+    extension_build.build_extension(out_dir=tmp_path / 'extension', base_url=BASE_URL)
+
+    # then
+    open_all_script = (tmp_path / 'extension' / 'open_all.js').read_text()
+    assert json.dumps(phone_link.START_LINK_ATTRIBUTE) in open_all_script
+    assert '__' not in open_all_script

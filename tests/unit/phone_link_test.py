@@ -58,3 +58,32 @@ def test_flow_is_off_unless_both_the_address_and_the_secret_are_set(base_url, se
     # then
     assert phone_link.link_for(job_key=JOB_KEY) is None
     assert phone_link.job_key_from(token=token, signature=signature) is None
+
+
+def test_start_link_adds_the_start_route_to_a_signed_link():
+    """Checks the address that the report gives for a job, so the report and the server agree on the route."""
+    # when
+    link = phone_link.start_link(signed_link=phone_link.link_for(job_key=JOB_KEY))
+
+    # then
+    assert link == f'{phone_link.link_for(job_key=JOB_KEY)}/go'
+
+
+def test_open_all_link_is_signed_with_the_fixed_name_and_gives_it_back():
+    """Checks that the list link is accepted by the server as the list link and not as a job link."""
+    # when
+    link = phone_link.open_all_link()
+    token, signature, route = link.removeprefix('https://example.org/apply/').split('/')
+
+    # then
+    assert route == 'all'
+    assert phone_link.job_key_from(token=token, signature=signature) == phone_link.OPEN_ALL_KEY
+
+
+def test_open_all_link_is_none_when_the_flow_is_off(monkeypatch):
+    """Checks that no list link is made without the address and the secret."""
+    # given
+    monkeypatch.setattr(settings, 'PHONE_ASSIST_SECRET', '')
+
+    # then
+    assert phone_link.open_all_link() is None

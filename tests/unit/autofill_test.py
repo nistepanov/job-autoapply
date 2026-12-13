@@ -1,8 +1,10 @@
 import base64
+import datetime
 import http.server
 import json
 import threading
 
+import attr
 import httpx
 import pytest
 
@@ -82,7 +84,7 @@ def _hand_over(job: models.Job, with_files: bool = True) -> None:
 @pytest.fixture
 def server(data_dir, notifier):
     autofill_service = autofill.Autofill(
-        open_store=lambda: store.JobStore(path=settings.DB_PATH), find_job=phone_server.find_assist_job, notify=notifier
+        open_store=lambda: store.JobStore(path=settings.DB_PATH), waiting_jobs=phone_server.list_assist_jobs, notify=notifier
     )
     handler = phone_server.make_handler(autofill_service=autofill_service, prefix=PREFIX)
     httpd = http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler)
@@ -123,7 +125,43 @@ def test_fill_data_has_only_the_planned_actions_with_labels_and_both_files(serve
             'cv': {'name': 'cv.pdf', 'base64': base64.b64encode(b'%PDF cv').decode('ascii')},
             'cover_letter': {'name': 'cover_letter.pdf', 'base64': base64.b64encode(b'%PDF letter').decode('ascii')},
         },
+        'submit': False,
     }
+
+
+@pytest.mark.parametrize('enabled', [True, False])
+def test_fill_data_carries_the_submit_switch_of_the_setting(server, monkeypatch, enabled):
+    """Checks that the server decides whether the extension presses Submit, so the person can turn it off."""
+    # given
+    _hand_over(JOB)
+    monkeypatch.setattr(settings, 'AUTOFILL_SUBMIT_ENABLED', enabled)
+
+    # when
+    response = httpx.get(f'{server}{_link_path(JOB)}/fill.json')
+
+    # then
+    assert response.json()['submit'] is enabled
+
+
+def test_waiting_forms_keep_captcha_jobs_with_all_their_data_and_put_the_best_score_first(data_dir, notifier):
+    """Checks the open-all list: no job without data or from a site with no captcha, best score first, no score last."""
+    # given
+    low = attr.evolve(JOB, external_id='low', company='Low', score=60)
+    high = attr.evolve(JOB, external_id='high', company='High', score=90)
+    unscored = attr.evolve(JOB, external_id='unscored', company='Unscored', score=None)
+    no_files = attr.evolve(JOB, external_id='no-files', company='NoFiles', score=99)
+    other_source = attr.evolve(JOB, source=models.SourceKind.GREENHOUSE, external_id='gh', company='Plain', score=95)
+    jobs = [low, unscored, high, no_files, other_source]
+    for job in jobs:
+        _hand_over(job, with_files=job is not no_files)
+    service = autofill.Autofill(open_store=lambda: None, waiting_jobs=lambda: jobs, notify=notifier)
+
+    # when
+    forms = service.waiting_forms()
+
+    # then
+    assert [form.company for form in forms] == ['High', 'Low', 'Unscored']
+    assert (forms[0].job_url, forms[0].signed_link) == (high.apply_url, phone_link.link_for(job_key=high.key))
 
 
 def test_fill_data_leaves_out_skipped_fields(server):
@@ -257,6 +295,51 @@ def test_sent_data_cannot_be_read_with_a_get_and_fill_data_cannot_be_posted(serv
     # then
     assert (get_sent.status_code, post_fill.status_code) == (404, 404)
     assert _sent_applications() == []
+
+
+def test_skipped_job_leaves_the_list_is_rejected_loses_its_files_and_frees_its_company(data_dir, notifier):
+    """Checks that a removed job is gone for good and its company is not held in cooldown for a form that was not sent."""
+    # given
+    _hand_over(JOB)
+    service = autofill.Autofill(open_store=lambda: store.JobStore(path=settings.DB_PATH), waiting_jobs=phone_server.list_assist_jobs, notify=notifier)
+
+    # when
+    result = service.skip(job_key=JOB.key)
+
+    # then
+    job_store = store.JobStore(path=settings.DB_PATH)
+    rejected = job_store.with_status(statuses=[models.JobStatus.REJECTED])
+    cooldown = submit_command.companies_in_cooldown(
+        applications=job_store.applications(),
+        now=datetime.datetime.now(tz=datetime.timezone.utc),
+        statuses=submit_command.VACANCY_STATUSES,
+    )
+    job_store.close()
+    assert result is True
+    assert service.waiting_forms() == []
+    assert [(job.key, job.reason) for job in rejected] == [(JOB.key, submit_command.SKIPPED_REASON)]
+    assert not applications.files_dir(job_key=JOB.key).exists()
+    assert cooldown == set()
+    assert notifier.messages == []
+
+
+def test_skip_of_an_unknown_job_returns_false_and_changes_nothing(data_dir, notifier):
+    """Checks that a job the server does not hold is not recorded, and other jobs stay."""
+    # given
+    _hand_over(JOB)
+    service = autofill.Autofill(open_store=lambda: store.JobStore(path=settings.DB_PATH), waiting_jobs=phone_server.list_assist_jobs, notify=notifier)
+
+    # when
+    result = service.skip(job_key=OTHER_JOB.key)
+
+    # then
+    job_store = store.JobStore(path=settings.DB_PATH)
+    recorded = job_store.applications()
+    job_store.close()
+    assert result is False
+    assert [item.job_key for item in recorded] == [JOB.key]
+    assert [form.company for form in service.waiting_forms()] == ['Globex']
+    assert applications.files_dir(job_key=JOB.key).exists()
 
 
 def test_planned_fields_are_saved_with_label_kind_and_options(tmp_path):

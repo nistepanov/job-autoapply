@@ -1,11 +1,12 @@
-// Fills a job application form with the answers that the server prepared. It never clicks submit and never
-// touches the captcha: the person solves it and presses Submit.
+// Fills a job application form with the answers that the server prepared. When the server allows it and the whole
+// plan is filled, it also presses Submit. It never touches the captcha: the person solves it.
 (() => {
   'use strict';
   const FIELD_ID_ATTRIBUTE = __FIELD_ID_ATTRIBUTE__;
   const SUCCESS_TEXT = new RegExp(__SUCCESS_TEXT_PATTERN__, 'i');
   const SUCCESS_URL = new RegExp(__SUCCESS_URL_PATTERN__, 'i');
   const SUBMIT_BUTTON_NAME = new RegExp(__SUBMIT_BUTTON_PATTERN__, 'i');
+  const UPLOAD_IN_PROGRESS = new RegExp(__UPLOAD_IN_PROGRESS_PATTERN__, 'i');
   const ACTION_KINDS = __ACTION_KINDS__;
   const OPTION_SEPARATOR = __OPTION_SEPARATOR__;
   const FRAGMENT_KEY = __FRAGMENT_KEY__;
@@ -13,17 +14,21 @@
   const POLL_MS = 250;
   const OPTIONS_WAIT_MS = 4000;
   const PRESSED_WAIT_MS = 1500;
+  const UPLOAD_WAIT_MS = 60000;
   const SENT_WATCH_MS = 30 * 60 * 1000;
   const FILL_URL_KEY = 'autoapply-fill-url';
   const SUBMIT_CLICK_KEY = 'autoapply-submit-click';
+  const AUTO_SUBMIT_KEY = 'autoapply-auto-submit';
   const SENT_KEY = 'autoapply-sent';
   const BANNER_ID = 'autoapply-banner';
   const MISSING_OUTLINE = '3px solid #d93025';
   // The server sends the CV and the cover letter as PDF files only
   const FILE_TYPE = 'application/pdf';
 
-  // The same reader as on the server, so both read a form the same way
+  // The same reader and captcha checks as on the server, so both read a form the same way
   const readForm = __READER_SCRIPT__;
+  const hasCaptcha = __HAS_CAPTCHA_SCRIPT__;
+  const isCaptchaSolved = __CAPTCHA_SOLVED_SCRIPT__;
 
   const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
   const clean = (text) => (text || '').replace(/\s+/g, ' ').trim();
@@ -61,6 +66,7 @@
       // A link of another job starts again, and forgets what the tab knew of the earlier one
       sessionStorage.removeItem(SENT_KEY);
       sessionStorage.removeItem(SUBMIT_CLICK_KEY);
+      sessionStorage.removeItem(AUTO_SUBMIT_KEY);
       sessionStorage.setItem(FILL_URL_KEY, decodeURIComponent(match[1]));
     }
     return sessionStorage.getItem(FILL_URL_KEY);
@@ -311,6 +317,51 @@
     return SUCCESS_TEXT.test(bodyText()) || SUCCESS_URL.test(pageUrl());
   };
 
+  // A form in a background tab waits until the person opens the tab: a captcha there could expire unseen
+  const whenVisible = () =>
+    new Promise((resolve) => {
+      if (document.visibilityState === 'visible') {
+        resolve();
+        return;
+      }
+      const onChange = () => {
+        if (document.visibilityState !== 'visible') return;
+        document.removeEventListener('visibilitychange', onChange);
+        resolve();
+      };
+      document.addEventListener('visibilitychange', onChange);
+    });
+
+  const isUploading = () => bodyText().split('\n').some((line) => UPLOAD_IN_PROGRESS.test(line));
+
+  // The same button as the server picks: a typed one first, as some forms keep a hidden one for their captcha
+  const submitButton = () => {
+    const typed = [...document.querySelectorAll('button[type=submit], input[type=submit]')].find(isVisible);
+    const named = [...document.querySelectorAll('button, [role=button]')].find(
+      (button) => isVisible(button) && !button.closest('#' + BANNER_ID) && SUBMIT_BUTTON_NAME.test(clean(button.innerText))
+    );
+    return typed || named || null;
+  };
+
+  // Set by the first click on a submit button of this page, by the person or by the extension
+  const isSubmitPressed = () => sessionStorage.getItem(SUBMIT_CLICK_KEY) !== null;
+
+  // Submit is pressed once per job and tab: a form that comes back after a refused send stays with the person
+  const pressSubmit = async (fillUrl) => {
+    if (sessionStorage.getItem(AUTO_SUBMIT_KEY)) return;
+    if (!(await waitFor(() => !isUploading(), UPLOAD_WAIT_MS))) return;
+    if (hasCaptcha()) {
+      showBanner('Autofill: solve the captcha, then the form is sent.', () => reportSent(fillUrl));
+      if (!(await waitFor(isCaptchaSolved, SENT_WATCH_MS))) return;
+    }
+    const button = submitButton();
+    // The person may have pressed Submit while the extension waited
+    if (!button || isSubmitPressed()) return;
+    sessionStorage.setItem(AUTO_SUBMIT_KEY, '1');
+    button.scrollIntoView({block: 'center'});
+    button.click();
+  };
+
   const fillForm = async (data, fillUrl) => {
     if (!(await waitFor(hasVisibleField, FIELD_WAIT_MS))) {
       showBanner('Autofill: no application form found on this page.', null);
@@ -329,11 +380,18 @@
     const missing = pageFields.filter((field) => field.required && !filledIds.has(field.fieldId));
     missing.forEach(outlineField);
     const missingText = missing.length ? ' Still needed from you: ' + missing.map((field) => field.label || field.fieldId).join('; ') + '.' : '';
-    showBanner(
-      'Autofill: ' + filledIds.size + ' fields filled.' + missingText + ' Solve the captcha and press Submit.',
-      () => reportSent(fillUrl)
-    );
+    const filledText = 'Autofill: ' + filledIds.size + ' fields filled.';
     watchSubmitClicks(fillUrl);
+    // A planned answer that did not go in, or a required field without one, leaves the form to the person
+    const isPlanFilled = missing.length === 0 && filledIds.size === data.actions.length;
+    if (data.submit && isPlanFilled) {
+      showBanner(filledText + ' Sending the form...', () => reportSent(fillUrl));
+      await pressSubmit(fillUrl);
+    }
+    // A form sent while the extension waited already has its banner
+    if (isRecorded) return;
+    const nextStep = isSubmitPressed() ? ' Submit pressed. Solve the captcha if one shows.' : missingText + ' Solve the captcha and press Submit.';
+    showBanner(filledText + nextStep, () => reportSent(fillUrl));
   };
 
   const main = async () => {
@@ -348,6 +406,7 @@
       await reportSent(fillUrl);
       return;
     }
+    await whenVisible();
     showBanner('Autofill: loading the answers...', null);
     const answer = await send({type: 'fetch-fill', url: fillUrl});
     if (!answer.ok) {
