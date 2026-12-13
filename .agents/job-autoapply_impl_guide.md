@@ -450,8 +450,10 @@ Visa sponsorship matters: for locations that need a visa, a job that says
   so the run ends before the service timeout.
 - Besides the typed text, the LLM check of unsupported claims runs over the
   picked options and ticked boxes, as "label: answer" pairs against the CV and
-  the saved answers. Declined equal-opportunity questions and consent notices
-  are not checked. An unsupported answer sends the job to the manual queue.
+  the saved answers. Equal-opportunity answers and consent notices are not
+  checked. An equal-opportunity question gets an answer only when the saved
+  answers give that fact, such as the gender; otherwise it is declined. An
+  unsupported answer sends the job to the manual queue.
 - Dry-run forms keep the filled job status "filled"; auto mode fills them
   again and sends them. The cover letter is rendered to a PDF only if the form
   has a file field for it (the PDF is made in the prepare step); a cover-letter

@@ -26,7 +26,9 @@ Rules:
   - upload_cover_letter: attach the cover letter to a file field for the cover letter.
   - skip: leave the field empty.
 - If a cover letter field is a text box, use fill and paste the cover letter text exactly.
-- Equal opportunity (EEO) questions about gender, race, ethnicity, veteran status or disability: select the option to decline to answer if there is one. If there is none, skip the field when it is not required.
+- Equal opportunity (EEO) questions about gender, race, ethnicity, veteran status or disability: if the saved answers
+  give the fact, for example the gender, select the option that matches it. Otherwise select the option to decline to
+  answer if there is one. If there is none, skip the field when it is not required.
 - Visa sponsorship: answer from the saved answers. The candidate needs a visa for this job: {visa_needed}. Use the answer for that case.
 - Salary expectations: use the minimum salary of the job location with its currency: {salary}. This is a known fact,
   so answering with it is always allowed.

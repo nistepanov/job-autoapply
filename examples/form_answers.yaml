@@ -19,6 +19,8 @@ earliest_start_date: 1 month after the offer
 salary_expectations_note: Open to discuss, based on the total package
 how_did_you_hear: Company careers page
 eeo_answer: Prefer not to say
+# Gender questions get this answer; leave it empty to decline them like the other EEO questions
+gender: ""
 english_level: Fluent (C1)
 years_of_experience: 8
 field_of_study: Computer Science
