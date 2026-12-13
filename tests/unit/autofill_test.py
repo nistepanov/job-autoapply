@@ -366,3 +366,17 @@ def test_broken_saved_fields_file_gives_none(tmp_path):
 
     # then
     assert applications.load_form_fields(job_dir=tmp_path) is None
+
+
+def test_fill_data_files_are_named_with_the_candidate_name(server, monkeypatch):
+    """Checks that the extension uploads the files under the name that the employer sees."""
+    # given
+    _hand_over(JOB)
+    monkeypatch.setattr(settings, 'CANDIDATE_NAME', 'Jane Doe')
+
+    # when
+    response = httpx.get(f'{server}{_link_path(JOB)}/fill.json')
+
+    # then
+    files = response.json()['files']
+    assert [files['cv']['name'], files['cover_letter']['name']] == ['CV_Jane_Doe.pdf', 'Cover_Letter_Jane_Doe.pdf']

@@ -252,6 +252,7 @@ Set them in `data/secrets.env`. Durations are in seconds. The full list with def
 | `MAIL_SUMMARY_LANGUAGE` | English | The language of the one-line mail summary in Telegram. |
 | `PHONE_ASSIST_BASE_URL`, `PHONE_ASSIST_SECRET` | empty | The public address of the server and the key that signs the autofill links. Both are needed for the extension. |
 | `AUTOFILL_SUBMIT_ENABLED` | false | The extension presses Submit when every planned answer went in. You still solve the captcha. |
+| `CANDIDATE_NAME` | empty | Your name in the CV and cover letter file names that employers get, such as `CV_Jane_Doe.pdf`. Empty keeps `cv.pdf`. |
 
 Each LLM call uses your subscription limits or costs money, so raise the per-run limits slowly.
 

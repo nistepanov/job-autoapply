@@ -9,7 +9,7 @@ import urllib.parse
 
 from playwright import sync_api
 
-from . import ats_forms, browser, form_mapper, form_reader, settings
+from . import applications, ats_forms, browser, form_mapper, form_reader, settings
 
 log = logging.getLogger(__name__)
 
@@ -374,6 +374,11 @@ class PlaywrightFormSession:
             return typed_buttons.first
         return self._page.get_by_role('button', name=SUBMIT_BUTTON_NAME).first
 
+    @staticmethod
+    def _upload_payload(path: pathlib.Path) -> sync_api.FilePayload:
+        """Give the file with the name that employers see, which can differ from the name on disk."""
+        return {'name': applications.upload_name(file_name=path.name), 'mimeType': 'application/pdf', 'buffer': path.read_bytes()}
+
     def _select(self, locator: sync_api.Locator, value: str) -> None:
         """Pick an option of a native select, or open the menu of a combobox and click the option with the exact text."""
         if locator.get_attribute('role') != 'combobox':
@@ -440,9 +445,9 @@ class PlaywrightFormSession:
                 option_id = f'{field.field_id}-{field.options.index(option)}'
                 self._page.locator(form_reader.locator_selector(field_id=option_id)).check(force=True)
         elif action.action == form_mapper.FieldAction.UPLOAD_CV:
-            locator.set_input_files(str(cv_path))
+            locator.set_input_files(self._upload_payload(path=cv_path))
         elif action.action == form_mapper.FieldAction.UPLOAD_COVER_LETTER and cover_letter_path is not None:
-            locator.set_input_files(str(cover_letter_path))
+            locator.set_input_files(self._upload_payload(path=cover_letter_path))
         else:
             raise UnfillableFieldError
 

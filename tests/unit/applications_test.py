@@ -135,3 +135,51 @@ def test_answers_file_keeps_a_long_text_on_one_line_and_joins_picked_options_wit
     assert (tmp_path / applications.FORM_ANSWERS_NAME).read_text(encoding='utf-8') == (
         'Cover letter: Dear Team, I built it.\nSkills: Python, Go\n'
     )
+
+
+def test_upload_names_carry_the_candidate_name(monkeypatch):
+    """Checks that employers see the CV and the cover letter with the name of the person."""
+    # given
+    monkeypatch.setattr(settings, 'CANDIDATE_NAME', 'Jane Doe')
+
+    # when
+    names = [applications.upload_name(file_name=applications.CV_PDF_NAME), applications.upload_name(file_name=applications.COVER_LETTER_PDF_NAME)]
+
+    # then
+    assert names == ['CV_Jane_Doe.pdf', 'Cover_Letter_Jane_Doe.pdf']
+
+
+def test_upload_names_stay_the_same_without_a_candidate_name(monkeypatch):
+    """Checks that an empty setting keeps the file names on disk."""
+    # given
+    monkeypatch.setattr(settings, 'CANDIDATE_NAME', '')
+
+    # when
+    names = [applications.upload_name(file_name=applications.CV_PDF_NAME), applications.upload_name(file_name=applications.COVER_LETTER_PDF_NAME)]
+
+    # then
+    assert names == ['cv.pdf', 'cover_letter.pdf']
+
+
+def test_upload_name_of_another_file_stays_the_same(monkeypatch):
+    """Checks that only the CV and the cover letter are renamed."""
+    # given
+    monkeypatch.setattr(settings, 'CANDIDATE_NAME', 'Jane Doe')
+
+    # when
+    name = applications.upload_name(file_name='form.png')
+
+    # then
+    assert name == 'form.png'
+
+
+def test_candidate_name_with_extra_spaces_and_punctuation_becomes_one_clean_word_chain(monkeypatch):
+    """Checks that runs of spaces and punctuation give one underscore and none at the ends."""
+    # given
+    monkeypatch.setattr(settings, 'CANDIDATE_NAME', " Jane  O'Doe ")
+
+    # when
+    name = applications.upload_name(file_name=applications.CV_PDF_NAME)
+
+    # then
+    assert name == 'CV_Jane_O_Doe.pdf'

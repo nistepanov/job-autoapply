@@ -12,6 +12,7 @@ from . import form_mapper, form_reader, models, pdf, settings, tailor
 log = logging.getLogger(__name__)
 
 NOT_ALPHANUMERIC = re.compile(r'[^a-z0-9]+')
+NON_WORD_RUN = re.compile(r'\W+')
 CV_PDF_NAME = 'cv.pdf'
 COVER_LETTER_NAME = 'cover_letter.md'
 COVER_LETTER_PDF_NAME = 'cover_letter.pdf'
@@ -19,11 +20,21 @@ FORM_PLAN_NAME = 'form_plan.json'
 FORM_FIELDS_NAME = 'form_fields.json'
 FORM_ANSWERS_NAME = 'form_answers.md'
 CHECKED_VALUE = 'checked'
+UPLOAD_NAME_PREFIXES = {CV_PDF_NAME: 'CV', COVER_LETTER_PDF_NAME: 'Cover_Letter'}
 
 
 def files_dir(job_key: str) -> pathlib.Path:
     """Return the folder with the files of a job."""
     return settings.DATA_DIR / 'applications' / NOT_ALPHANUMERIC.sub('-', job_key.lower()).strip('-')
+
+
+def upload_name(file_name: str) -> str:
+    """Give the name of a file as employers see it, with the candidate name; other files keep their name."""
+    prefix = UPLOAD_NAME_PREFIXES.get(file_name)
+    candidate = NON_WORD_RUN.sub('_', settings.CANDIDATE_NAME).strip('_')
+    if prefix is None or not candidate:
+        return file_name
+    return f'{prefix}_{candidate}.pdf'
 
 
 def _job_description(job: models.Job) -> str:
@@ -107,9 +118,9 @@ def load_form_fields(job_dir: pathlib.Path) -> dict[str, form_reader.FormField] 
 
 def _answer_text(action: form_mapper.FormAction) -> str:
     if action.action == form_mapper.FieldAction.UPLOAD_CV:
-        return CV_PDF_NAME
+        return upload_name(file_name=CV_PDF_NAME)
     if action.action == form_mapper.FieldAction.UPLOAD_COVER_LETTER:
-        return COVER_LETTER_PDF_NAME
+        return upload_name(file_name=COVER_LETTER_PDF_NAME)
     if action.action == form_mapper.FieldAction.CHECK:
         return CHECKED_VALUE
     if action.action == form_mapper.FieldAction.CHECK_OPTIONS:

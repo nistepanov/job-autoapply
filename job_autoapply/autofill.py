@@ -13,7 +13,7 @@ SENT_MESSAGE_TEMPLATE = '✅ Sent with autofill: {company} — {title}'
 
 
 def _file_payload(path: pathlib.Path) -> dict[str, str]:
-    return {'name': path.name, 'base64': base64.b64encode(path.read_bytes()).decode('ascii')}
+    return {'name': applications.upload_name(file_name=path.name), 'base64': base64.b64encode(path.read_bytes()).decode('ascii')}
 
 
 def _action_payload(action: form_mapper.FormAction, label: str) -> dict[str, str]:

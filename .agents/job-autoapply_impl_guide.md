@@ -724,6 +724,10 @@ CV that fits one page in its source form.
 The tailoring prompt also states the limit: per role no more bullets than the source CV has, and bullets about as
 short as in the source. The fit loop is the safety net, not the main way to get one page.
 
+The file names that employers see (the uploaded files, the files sent to the autofill extension, the files in the
+Telegram zip and the file names in the answers summary) carry the candidate name from a setting. Files on disk keep
+fixed names, because many parts find them by name and the laptop copy of the state must match.
+
 ## E-mail code step (Greenhouse)
 
 After the submit click Greenhouse can answer with a verification step instead of a result: a text that says a code was

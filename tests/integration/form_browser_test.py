@@ -980,3 +980,35 @@ def test_breezy_form_is_filled_with_the_values_and_the_cv_and_the_bot_trap_stays
     assert values == ['Jane Doe', 'jane@example.com', '+4912345', 'Dear team']
     assert uploaded == 'cv.pdf'
     assert trap_value == ''
+
+
+def test_uploaded_cv_gets_the_candidate_name_and_keeps_its_bytes(opener, form_server, tmp_path, monkeypatch):
+    """Checks that the form receives CV_Jane_Doe.pdf while the file on disk is still cv.pdf."""
+    # given
+    monkeypatch.setattr(settings, 'CANDIDATE_NAME', 'Jane Doe')
+    cv_path = tmp_path / 'cv.pdf'
+    cv_path.write_bytes(b'%PDF fake')
+    plan = form_mapper.FormPlan(
+        actions=[
+            _fill('f0', 'Jane'),
+            _fill('f1', 'Doe'),
+            _fill('f2', 'jane@example.com'),
+            form_mapper.FormAction(field_id='f4', action=form_mapper.FieldAction.UPLOAD_CV),
+            _fill('f5', 'Dear team'),
+            form_mapper.FormAction(field_id='f6', action=form_mapper.FieldAction.SELECT, value='France'),
+            form_mapper.FormAction(field_id='f7', action=form_mapper.FieldAction.SELECT, value='No'),
+            form_mapper.FormAction(field_id='f8', action=form_mapper.FieldAction.CHECK),
+        ],
+        unanswerable_required=[],
+    )
+
+    # when
+    with opener.open_form(url=form_server.url('greenhouse_like.html')) as session:
+        session.read_fields()
+        session.fill(plan=plan, cv_path=cv_path, cover_letter_path=None)
+        session.submit()
+
+    # then
+    [body] = form_server.posts
+    assert b'filename="CV_Jane_Doe.pdf"' in body
+    assert b'%PDF fake' in body

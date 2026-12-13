@@ -57,7 +57,7 @@ def _zip(jobs: dict[str, str], with_screenshots: bool) -> bytes | None:
             if not files_dir.is_dir():
                 continue
             for path in _files_to_pack(files_dir=files_dir, with_screenshots=with_screenshots):
-                archive.write(path, arcname=f'{folder_name(company=company, job_key=job_key)}/{path.name}')
+                archive.write(path, arcname=f'{folder_name(company=company, job_key=job_key)}/{applications.upload_name(file_name=path.name)}')
                 file_count += 1
     return buffer.getvalue() if file_count else None
 

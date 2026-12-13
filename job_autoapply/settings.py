@@ -98,3 +98,5 @@ PHONE_ASSIST_SECRET = _env('PHONE_ASSIST_SECRET', '')
 PHONE_ASSIST_PORT = int(_env('PHONE_ASSIST_PORT', '8090'))
 # The extension presses Submit itself when it filled the whole plan; the person still solves the captcha
 AUTOFILL_SUBMIT_ENABLED = _env('AUTOFILL_SUBMIT_ENABLED', 'false').lower() == 'true'
+# The person's name in the file names that employers see, such as CV_Jane_Doe.pdf; empty keeps cv.pdf
+CANDIDATE_NAME = _env('CANDIDATE_NAME', '')

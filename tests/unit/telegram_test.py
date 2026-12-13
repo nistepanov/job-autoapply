@@ -365,3 +365,22 @@ def test_files_of_a_hand_over_are_kept_after_the_zip(fake_telegram, fake_sleep):
     # then
     assert len(fake_telegram.requests) == 2
     assert applications.files_dir(job_key='ashby:globex:1').is_dir()
+
+
+def test_zip_holds_the_cv_and_the_cover_letter_with_the_candidate_name(fake_telegram, fake_sleep, monkeypatch):
+    """Checks that the person gets the files under the names that the employer sees."""
+    # given
+    monkeypatch.setattr(settings, 'CANDIDATE_NAME', 'Jane Doe')
+    job_key = 'greenhouse:acme:1'
+    _write_files(job_key, {'cv.pdf': b'pdf', 'cover_letter.pdf': b'pdf', 'cv.md': b'md'})
+
+    # when
+    telegram.send_run_report(client=fake_telegram.client, summary=_sent_summary(), run_stats=EMPTY_STATS, sleep=fake_sleep)
+
+    # then
+    folder = run_files.folder_name(company='Acme', job_key=job_key)
+    assert sorted(_zip_of(fake_telegram.requests[1]).namelist()) == [
+        f'{folder}/CV_Jane_Doe.pdf',
+        f'{folder}/Cover_Letter_Jane_Doe.pdf',
+        f'{folder}/cv.md',
+    ]
