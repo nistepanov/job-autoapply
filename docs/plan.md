@@ -22,7 +22,7 @@ dry-run. Steps 7–8 add real sending and the server.
    with the reason. Files attached for dry-run.
 7. **Submit.** (done: dry run and auto, with limits) Playwright fills the Greenhouse, Ashby or Lever form. Dry-run takes a
    screenshot and stops before Send. Auto mode clicks Send, but only within
-   the limits: 10 a day, one per company in 30 days. A captcha or a question
+   the limits: 10 a day, one per company in 30 days. A required question
    without an answer → manual queue.
 8. **Server.** (done) systemd service and timer on the server, with a memory limit,
    a run deadline and a lock against two runs at once. Secrets in an env file on the server only.

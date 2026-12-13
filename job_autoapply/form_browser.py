@@ -341,18 +341,15 @@ class PlaywrightFormSession:
         except sync_api.Error as error:
             # Playwright clicks only after its checks pass, so a failed click sent nothing
             raise SubmitNotClickedError(f"cannot click submit: {type(error).__name__}") from error
+        arg = {
+            'patterns': patterns,
+            'urlPattern': SUCCESS_URL_PATTERN,
+            'startUrl': start_url,
+            'before': state_before,
+            'assisted': assisted,
+        }
         try:
-            result = self._page.wait_for_function(
-                WAIT_FOR_RESULT_SCRIPT,
-                arg={
-                    'patterns': patterns,
-                    'urlPattern': SUCCESS_URL_PATTERN,
-                    'startUrl': start_url,
-                    'before': state_before,
-                    'assisted': assisted,
-                },
-                timeout=wait_timeout_ms,
-            )
+            result = self._page.wait_for_function(WAIT_FOR_RESULT_SCRIPT, arg=arg, timeout=wait_timeout_ms)
         except sync_api.TimeoutError:
             return SubmitOutcome.NO_CONFIRMATION
         except sync_api.Error as error:

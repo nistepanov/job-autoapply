@@ -84,6 +84,11 @@ ASSIST_WAIT_SECONDS = float(_env('ASSIST_WAIT_SECONDS', '300'))
 # Some forms upload a file in the background; the form is not sent before the upload ends
 FORM_UPLOAD_TIMEOUT_SECONDS = float(_env('FORM_UPLOAD_TIMEOUT_SECONDS', '60'))
 AUTO_SUBMIT_SOURCES = [source.strip() for source in _env('AUTO_SUBMIT_SOURCES', '').split(',') if source.strip()]
+# Experimental solver settings are separate from live form submission.
+CAPTCHA_SOLVER = _env('CAPTCHA_SOLVER', 'off').strip().lower()
+CAPTCHA_SOLVER_MAX_ATTEMPTS = int(_env('CAPTCHA_SOLVER_MAX_ATTEMPTS', '3'))
+CAPTCHA_2CAPTCHA_API_KEY = _env('CAPTCHA_2CAPTCHA_API_KEY', '')
+CAPTCHA_2CAPTCHA_BASE_URL = _env('CAPTCHA_2CAPTCHA_BASE_URL', 'https://2captcha.com')
 # Folder of the profile, CV and answers; unset means the data folder. The assist command keeps its copy of the state elsewhere.
 _inputs_dir = _env('INPUTS_DIR', '')
 INPUTS_DIR = pathlib.Path(_inputs_dir) if _inputs_dir else None

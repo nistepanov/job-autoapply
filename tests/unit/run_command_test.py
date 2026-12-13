@@ -1,6 +1,7 @@
 import contextlib
 import datetime
 import logging
+import os
 import pathlib
 import sqlite3
 
@@ -1364,10 +1365,13 @@ def test_clean_up_returns_a_prepared_job_without_files_to_scored_and_keeps_one_w
 def test_run_cleans_up_before_collecting(run, job_store, make_fake_llm, tmp_path, monkeypatch):
     """Checks that an old files folder is gone after a run, so an old hand-over leaves the assist list."""
     # given
-    monkeypatch.setattr(settings, 'FILES_RETENTION_DAYS', 0)
+    monkeypatch.setattr(settings, 'FILES_RETENTION_DAYS', 1)
     old_dir = tmp_path / 'data' / 'applications' / 'ashby-old-1'
     old_dir.mkdir(parents=True)
-    (old_dir / 'cv.pdf').write_bytes(b'pdf')
+    cv = old_dir / 'cv.pdf'
+    cv.write_bytes(b'pdf')
+    old = (datetime.datetime.now(tz=datetime.timezone.utc) - datetime.timedelta(days=2)).timestamp()
+    os.utime(cv, (old, old))
 
     # when
     run(make_fake_llm([_answer(score=10)] * 3))

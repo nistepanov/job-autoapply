@@ -318,7 +318,9 @@ def test_new_jobs_are_counted_per_source_since_the_given_time(db_path, make_job)
     """Checks the per-source counts of the report: only jobs first seen after the run started."""
     # given
     job_store = store.JobStore(path=db_path)
-    job_store.add(jobs=[make_job('1')])
+    old_job = make_job('1')
+    job_store.add(jobs=[old_job])
+    _set_first_seen(db_path, old_job.key, days_ago=1)
     started_at = datetime.datetime.now(tz=datetime.timezone.utc)
     job_store.add(jobs=[make_job('2'), make_job('3')])
 
@@ -519,6 +521,9 @@ def test_new_boards_are_counted_per_source_since_the_given_time(db_path):
         source=models.SourceKind.GREENHOUSE, slug='old', company='Old', origin=models.BoardOrigin.DISCOVERED
     )
     started_at = datetime.datetime.now(tz=datetime.timezone.utc)
+    yesterday = started_at - datetime.timedelta(days=1)
+    with sqlite3.connect(db_path) as connection:
+        connection.execute('UPDATE boards SET first_seen_at = ? WHERE slug = ?', (yesterday.isoformat(), 'old'))
     for source, slug in [(models.SourceKind.GREENHOUSE, 'a'), (models.SourceKind.GREENHOUSE, 'b'), (models.SourceKind.LEVER, 'c')]:
         job_store.add_board(source=source, slug=slug, company=slug, origin=models.BoardOrigin.DISCOVERED)
 

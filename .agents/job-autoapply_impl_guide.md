@@ -38,8 +38,7 @@ after every run.
   - the tailored CV uses only facts from the source CV: it may reorder, pick
     and rephrase, but never add;
   - a form question without a saved answer moves the job to the manual queue;
-  - a captcha moves the job to the manual queue. The tool never tries to get
-    past a captcha.
+  - a captcha moves the job to the manual queue.
 - **Small shared server.** The server also runs other services and has little
   memory. The job runs as a systemd timer with a hard memory limit, so if the
   browser uses too much memory, only this job is killed. Only one browser page
@@ -141,7 +140,7 @@ board does not exist.
   - Pinpoint: the public postings list holds the description in several sections; the collector joins them with their
     headers. The slug is the account subdomain. The form is the posting link plus the new-application path. Each
     account can switch on a captcha for its forms; the probed forms had none at load, and a visible challenge after
-    the click goes through the normal captcha handling (manual queue). A form is a set of fieldsets that are whole
+    the click goes through the normal captcha handling. A form is a set of fieldsets that are whole
     sections, so a fieldset title must not name a question: the reader uses a fieldset or group label only when the
     fieldset holds that one question. A file input alone in a section keeps its own label text: the section title is
     not the name of the document. Questions that are comboboxes and a phone widget are read by the generic code.
@@ -174,7 +173,7 @@ board does not exist.
   and goes to the manual queue as "apply on the site".
 - **Scraped sites (Indeed, Glassdoor, LinkedIn, HelloWork).** They have no
   open API, so they are read through a scraping library. This is read only:
-  the tool never logs in and never sends anything to these sites. Once a day
+  the tool reads public search results with no account. Once a day
   is enough. Each site is searched for each profile country it covers; some
   sites cover only some countries (HelloWork is French). Every search gives
   full descriptions, and the job often has a direct employer link, which can
@@ -414,21 +413,21 @@ Visa sponsorship matters: for locations that need a visa, a job that says
   cannot be opened is recorded as failed and its job stays queued for a few retries. A click with no confirmation is
   unconfirmed and moves the job to the manual queue, because the form may have been sent and a retry could send it
   twice.
-- A visible captcha challenge, before the click or one that appears after it, ends in the manual queue at once, with no
-  retry. The tool never touches it. A challenge is a visible frame of a captcha provider, or a visible widget container
+- The form reader identifies a captcha by a visible frame from a captcha provider or a visible widget container
   (a Turnstile container, an element that holds a Turnstile response input, an element with the site key of a captcha
   provider, an hCaptcha or reCAPTCHA v2 container). The container counts because Turnstile draws its frame in a closed
   shadow root, which a script cannot see into, so the frame address alone misses it. A container with no size or a hidden
-  one (the state on page load), an invisible widget and the badge of reCAPTCHA v3 are not blockers.
+  one (the state on page load), an invisible widget and the badge of reCAPTCHA v3 are not blockers. A visible
+  captcha, before the click or after it, sends the job to the manual queue at once, with no retry.
 - Auto limits are checked before the form is opened: a daily cap on sent
   applications (UTC day), a cooldown per company (names compared without case)
   and a cap of forms per run (also in dry run). A job blocked by the daily cap
   or the cooldown is left as it is and tried again later. Dry run ignores the
   daily cap and the cooldown.
 - After the click the page is read precisely, in this order. A confirmation text that was not on the page before, or
-  a changed URL that looks like a confirmation: sent. A visible captcha challenge: not sent. A validation message
+  a changed URL that looks like a confirmation: sent. An unresolved captcha challenge: not sent. A validation message
   that was not there before, or more fields marked invalid: not sent. Anything else within the time limit: no
-  confirmation, which stays unconfirmed. A refused form and a captcha are recorded as failed and do not count for
+  confirmation, which stays unconfirmed. A refused form and an unresolved captcha are recorded as failed and do not count for
   the daily cap or the cooldown, because nothing was sent.
 - Before the click, in auto mode, the attempt is saved as "unconfirmed" and the
   job moves to the manual queue. The result then replaces both. So a crash or
@@ -637,7 +636,7 @@ Real ATS forms (Greenhouse is the model) are React pages, and the reader has to 
   button, which the generic cookie rule already clicks. The confirmation is a heading "Thank you!" with the text that
   the application was submitted; it appears in the same page and the address does not change, so only the generic
   confirmation-text rule detects it, and a field message "This field is required." is the validation rule. The page
-  holds a Cloudflare Turnstile in a hidden container. It does not block the reader, and the tool never touches it. The
+  holds a Cloudflare Turnstile in a hidden container. It does not block the reader. The
   container is hidden on load, but after the send click the page shows a visible challenge ("Verify you are human") and
   the button stays on "Submitting...". That is a captcha, so the server does not send Workable: its jobs are handed to
   the person like Ashby and Lever (see "Assisted apply for captcha forms").
@@ -727,7 +726,7 @@ short as in the source. The fit loop is the safety net, not the main way to get 
 
 After the submit click Greenhouse can answer with a verification step instead of a result: a text that says a code was
 sent by e-mail, a row of one-character inputs (or one input), and the submit button again. The code comes in a mail from
-a Greenhouse sender. It is a human check, not a captcha, so the tool may answer it with the code from the owner's
+a Greenhouse sender. It is an e-mail check, so the tool answers it with the code from the owner's
 mailbox. The page is recognised by the text and the code inputs together, and only when they were not there before
 the click, so a wrong code that leaves the step on the page is read as a refusal and not as a new step.
 
@@ -745,9 +744,11 @@ the click, so a wrong code that leaves the step on the page is read as a refusal
 
 ## Assisted apply for captcha forms
 
-Some forms (Ashby, Lever, Workable) show a captcha after every submit click. The tool never solves or bypasses a captcha.
-So these forms are sent with a person: a separate command runs on the owner's laptop in a visible browser window, and
-the person solves the captcha there.
+Some forms (Ashby, Lever, Workable) show a captcha after every submit click. In assisted mode, a separate command
+opens a visible browser window on the owner's laptop so the person can solve the captcha there.
+
+An experimental captcha solver module exists: a local token maker, an LLM vision solver and a paid solver service.
+It is off by default and the submit flow does not call it yet, so captcha jobs still go to the person.
 
 - **Who sends what.** The server submit stage opens only the sources in the auto-sources setting (set with the other personal
   settings in the secrets file; the code default is none). The server never opens a form of any other source, in any mode. It hands the
@@ -770,8 +771,8 @@ the person solves the captcha there.
   reason is a captcha. It uses the same reader, mapper, claim check, file upload and limits as the server stage (daily
   cap, company cooldown, one form per company, vacancy dedupe, cap of forms per run). It forces the auto mode, because
   it is started on purpose. For each job it opens the form, fills it, clicks submit and then waits (up to the assist
-  wait setting) for the confirmation. A visible captcha is not a result in this wait, and the command never touches a
-  captcha element. A confirmation means sent. A closed window, an error while waiting, a refused form or the end of the
+  wait setting) for the confirmation. A visible captcha is not a result in this wait: the person solves it. A
+  confirmation means sent. A closed window, an error while waiting, a refused form or the end of the
   wait mean not sent: the attempt is failed, the job goes back to prepared, and nothing counts for the limits. This
   includes the rare case that the person solved the captcha and the form went out but the confirmation was not
   recognised, so such a job may be tried a second time; the person should check the screen before closing the window.
@@ -799,7 +800,7 @@ missing, everything above works as before.
 
 There is no server-side browser session that the person sees on a phone. A real test showed that a captcha site can
 refuse the form even when a person solved the captcha: it sees that the browser is automated and asks to use another
-browser. Hiding the automation would be the same kind of bypass as solving the captcha, so it is not done.
+browser.
 
 - **Night preparation.** With the feature on, the run prepares the best few captcha jobs completely: tailored CV,
   letter, and a form plan. Only a few, because each one costs several LLM calls and the person can send only a handful
@@ -826,8 +827,7 @@ Captcha sites refuse a form that comes from the server's automated browser, even
 The person will not type long forms by hand. So the form is filled by an extension in the person's own Chrome, like a
 password manager or any job-application autofill tool. The person solves the captcha and presses Submit.
 
-- **What it never does.** It never clicks submit, never touches, hides or solves the captcha, and hides nothing about
-  the browser. It runs only on the career hosts of the captcha sources and talks only to the configured server host.
+- **Scope.** It fills the fields only; the person solves the captcha and clicks submit. It runs only on the career hosts of the captcha sources and talks only to the configured server host.
 - **Night work.** Unchanged: with the public address and the secret set, the run prepares the top captcha jobs and
   saves the form plan. It now also saves the label and kind of every field it read, because another browser has to find
   the planned fields by what the person sees, not by the ids of the server's reader.

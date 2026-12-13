@@ -550,12 +550,17 @@ def test_widget_container_is_a_captcha_only_when_it_has_a_visible_size(opener, f
 
 
 def test_turnstile_in_a_closed_shadow_root_shown_after_the_click_is_a_captcha(opener, form_server, monkeypatch):
-    """Checks that the container is seen when its frame is hidden in a closed shadow root, so nothing is called unconfirmed."""
+    """A hidden response field must not cause a timeout or trigger a solver screenshot."""
     # given
     monkeypatch.setattr(form_browser, 'CONFIRMATION_TIMEOUT_MS', 3000)
+    monkeypatch.setattr(settings, 'CAPTCHA_SOLVER', 'local')
+
+    def unexpected_screenshot(path):
+        pytest.fail(f"unexpected screenshot during submission: {path}")
 
     # when
     with opener.open_form(url=form_server.url('turnstile_closed_shadow_after_submit.html')) as session:
+        monkeypatch.setattr(session, 'screenshot', unexpected_screenshot)
         outcome = session.submit()
 
     # then

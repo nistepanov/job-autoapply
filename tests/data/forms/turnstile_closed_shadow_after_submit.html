@@ -2,7 +2,9 @@
 <form id="application">
   <label for="email">Email</label><input id="email" name="email" type="email">
   <label for="resume">Resume</label><input id="resume" name="resume" type="file">
-  <div id="turnstile-container" class="cf-turnstile" hidden></div>
+  <div id="turnstile-container" class="cf-turnstile" hidden>
+    <input type="hidden" name="cf-turnstile-response">
+  </div>
   <button type="submit">Submit application</button>
 </form>
 <script>

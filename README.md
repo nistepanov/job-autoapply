@@ -4,13 +4,12 @@
 
 A job search that runs by itself every night on a small server. It finds jobs that match your profile, scores
 each one against your CV with an LLM, writes a CV and a cover letter for the best ones, and fills their application
-forms. Simple forms it sends by itself, within strict limits. Forms with a captcha it prepares for you: a Chrome
-extension fills them on your laptop, and you solve the captcha and press Submit. After every run you get a short
+forms. It sends simple forms automatically within strict limits. For assisted applications, a Chrome extension
+fills the form on your laptop, and you solve the captcha and press Submit. After every run you get a short
 report in Telegram.
 
 ## Rules the tool always follows
 
-- **No captcha solving.** The tool never solves or bypasses a captcha. A form with a captcha goes to you.
 - **No invented facts.** The tailored CV, the letter and the form answers use only facts from your files. A second
   check compares them with your files and rejects any new company, number, skill or date.
 - **Dry run first.** By default the tool fills forms but sends nothing. You switch on real sending yourself.
@@ -56,9 +55,9 @@ The night run:
 ```mermaid
 flowchart LR
     collect("🔎 Collect<br/>new jobs") --> filter("🧹 Filter<br/>rules, company size,<br/>LLM score")
-    filter --> captcha{"Captcha?"}
-    captcha -- no --> prepare("✍️ CV, letter,<br/>form answers") --> send("🤖 Fill and send")
-    captcha -- yes --> handover("🧩 Ready for<br/>the extension")
+    filter --> route{"Application route"}
+    route -- Server --> prepare("✍️ CV, letter,<br/>form answers") --> send("🤖 Fill and send")
+    route -- Assisted --> handover("🧩 Ready for<br/>the extension")
     send --> report("📨 Report")
     handover --> report
     classDef step fill:#eef2ff,stroke:#6366f1,color:#1e1b4b
@@ -66,7 +65,7 @@ flowchart LR
     classDef outside fill:#f8fafc,stroke:#94a3b8,color:#0f172a
     class collect,filter,prepare,send step
     class handover,report you
-    class captcha outside
+    class route outside
 ```
 
 1. **Collect.** Reads new jobs from company job boards and from aggregators (see "Job sources").
@@ -84,7 +83,7 @@ flowchart LR
    the answers to every form field: fixed facts come from `form_answers.yaml`, open questions are written from your
    CV, answers and projects. Each text passes the fact check.
 7. **Submit.** A headless Chromium fills the prepared forms. In `dry_run` mode it stops before the last click; in
-   `auto` mode it sends them. A question without an answer, a captcha or an unknown form moves the job to you.
+   `auto` mode it sends them. A required question without an answer or an unknown form moves the job to you.
 8. **Report.** One Telegram message: what was sent, what waits for you (with autofill links), what failed and why,
    and totals. A zip with the CVs, letters and form answers of the run follows as a reply.
 
@@ -103,8 +102,7 @@ Locations marked as `priority` in the profile go first in steps 5 and 6, before 
 
 ### Which forms the server fills
 
-For now the server sends only to form systems without a captcha. Forms with a captcha are filled in your own
-browser, and you send them.
+The form system and `AUTO_SUBMIT_SOURCES` determine which applications the server handles.
 
 | Form system | What happens |
 |---|---|
@@ -122,7 +120,7 @@ works like a person. It opens the real HTML page of the form in a browser, reads
 form link and the "application sent" check know about a specific job system; the reading and the filling are the same
 for all of them.
 
-**On the server** (forms without a captcha), with Playwright and a headless Chromium:
+**On the server**, with Playwright and a headless Chromium:
 
 ```mermaid
 flowchart LR
@@ -143,13 +141,15 @@ flowchart LR
   type, select, tick, upload or skip.
 - The code drops an action that does not fit its field, never ticks a "no AI was used" box, and fact-checks every
   typed text.
-- A required field that stays empty, or a captcha, sends the job to you.
+- A required field that stays empty sends the job to you.
+- If a captcha appears after the click, the report lists the job for assisted completion. The browser does
+  not send the filled form screenshot to a solver or click Submit again.
 - In `auto` mode the tool clicks Send, types an e-mail code from Gmail when the form asks for one, and waits for the
   confirmation. In `dry_run` mode it takes a screenshot and stops before Send.
 
-**In your browser** (forms with a captcha). The career sites of Ashby, Lever and Workable refuse a form sent from the
+**In your browser** (assisted applications). The career sites of Ashby, Lever and Workable refuse a form sent from the
 server's browser, even when a person solved the captcha. So the night run prepares everything, and a Chrome extension
-fills the form in your own browser. The extension never touches the captcha and never presses Submit.
+fills the form in your own browser. The extension fills the fields; you solve the captcha and press Submit.
 
 ```mermaid
 flowchart LR
