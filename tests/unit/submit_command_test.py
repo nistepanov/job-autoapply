@@ -307,6 +307,105 @@ def test_invented_number_in_a_typed_answer_goes_to_the_manual_queue(
     assert opener.session.fill_calls == []
 
 
+class FakePlansFormLlm:
+    """Give one canned plan per form question, in order, and accept every claim check."""
+
+    def __init__(self, plans: list[list[dict]], after_plan=lambda: None):
+        self._plans = list(plans)
+        self._after_plan = after_plan
+        self.prompts: list[str] = []
+
+    def ask_json(self, prompt: str, schema: dict) -> dict:
+        if 'unsupported_claims' in schema['properties']:
+            return {'unsupported_claims': []}
+        self.prompts.append(prompt)
+        actions = self._plans.pop(0)
+        self._after_plan()
+        return {'actions': actions, 'unanswerable_required': []}
+
+
+INVENTED_NUMBER_PLAN = [
+    {'field_id': 'f0', 'action': 'fill', 'value': 'I have 15 years of experience'},
+    {'field_id': 'f1', 'action': 'upload_cv', 'value': ''},
+]
+
+
+def test_plan_that_fails_the_fact_check_is_made_once_more_and_the_second_plan_is_filled(
+    submit, make_opener, add_prepared_job
+):
+    """Checks that one overclaim in the first plan does not stop a job when the second plan is clean."""
+    # given
+    add_prepared_job()
+    opener = make_opener()
+    fake_llm = FakePlansFormLlm(plans=[INVENTED_NUMBER_PLAN, FILL_ALL])
+
+    # when
+    [application] = submit(opener=opener, mode=models.SubmitMode.DRY_RUN, fake_llm=fake_llm)
+
+    # then
+    assert application.status == models.ApplicationStatus.FILLED
+    assert len(fake_llm.prompts) == 2
+    assert '- 15' in fake_llm.prompts[1]
+    assert len(opener.session.fill_calls) == 1
+
+
+def test_two_plans_that_fail_the_fact_check_go_to_the_manual_queue_with_the_problems_of_the_second(
+    submit, make_opener, add_prepared_job
+):
+    """Checks that only a second failure counts and its problems are the reason."""
+    # given
+    add_prepared_job()
+    opener = make_opener()
+    second_plan = [
+        {'field_id': 'f0', 'action': 'fill', 'value': 'I have 17 years of experience'},
+        {'field_id': 'f1', 'action': 'upload_cv', 'value': ''},
+    ]
+    fake_llm = FakePlansFormLlm(plans=[INVENTED_NUMBER_PLAN, second_plan])
+
+    # when
+    [application] = submit(opener=opener, mode=models.SubmitMode.DRY_RUN, fake_llm=fake_llm)
+
+    # then
+    assert (application.status, application.reason) == (models.ApplicationStatus.MANUAL, 'fact check failed: 17')
+    assert opener.session.fill_calls == []
+
+
+def test_missing_answer_for_a_required_field_is_not_planned_again(
+    submit, make_opener, add_prepared_job, make_fake_form_llm
+):
+    """Checks that a question nobody can answer costs one plan, as another try cannot help."""
+    # given
+    add_prepared_job()
+    opener = make_opener()
+    fake_llm = make_fake_form_llm(
+        actions=[{'field_id': 'f1', 'action': 'upload_cv', 'value': ''}], unanswerable_required=['First name']
+    )
+
+    # when
+    [application] = submit(opener=opener, mode=models.SubmitMode.DRY_RUN, fake_llm=fake_llm)
+
+    # then
+    assert (application.status, application.reason) == (models.ApplicationStatus.MANUAL, 'no answer for: First name')
+    assert len(fake_llm.prompts) == 1
+
+
+def test_plan_that_fails_the_fact_check_is_not_made_again_after_the_deadline(submit, make_opener, add_prepared_job):
+    """Checks that the retry makes no new LLM call once the run deadline has passed."""
+    # given
+    add_prepared_job()
+    opener = make_opener()
+    now = [0.0]
+    deadline = run_deadline.RunDeadline(seconds=10, clock=lambda: now[0])
+    fake_llm = FakePlansFormLlm(plans=[INVENTED_NUMBER_PLAN, FILL_ALL], after_plan=lambda: now.__setitem__(0, 100.0))
+
+    # when
+    [application] = submit(opener=opener, mode=models.SubmitMode.DRY_RUN, fake_llm=fake_llm, deadline=deadline)
+
+    # then
+    assert (application.status, application.reason) == (models.ApplicationStatus.MANUAL, 'fact check failed: 15')
+    assert len(fake_llm.prompts) == 1
+
+
 def test_captcha_before_submit_goes_to_the_manual_queue_and_is_not_submitted(
     submit, make_opener, add_prepared_job, job_store
 ):
@@ -743,7 +842,7 @@ def test_two_jobs_of_one_company_get_only_one_application_in_a_run(submit, make_
 
 
 def test_per_run_cap_leaves_the_other_jobs_prepared(submit, make_opener, add_prepared_job, job_store, monkeypatch):
-    """Checks that a run opens at most the cap of forms, also in dry run."""
+    """Checks that a run fills at most the cap of forms, also in dry run."""
     # given
     monkeypatch.setattr(settings, 'MAX_SUBMITS_PER_RUN', 2)
     for external_id in ('1', '2', '3'):
@@ -757,6 +856,44 @@ def test_per_run_cap_leaves_the_other_jobs_prepared(submit, make_opener, add_pre
     assert len(applications) == 2
     assert len(opener.urls) == 2
     assert _statuses(job_store).count(models.JobStatus.PREPARED) == 1
+
+
+def test_per_run_cap_counts_sent_forms_in_auto_mode(submit, make_opener, add_prepared_job, job_store, monkeypatch):
+    """Checks that sent forms use the slots of the per-run cap."""
+    # given
+    monkeypatch.setattr(settings, 'MAX_SUBMITS_PER_RUN', 2)
+    for external_id in ('1', '2', '3'):
+        add_prepared_job(external_id=external_id, company=f'Company{external_id}')
+    opener = make_opener()
+
+    # when
+    applications = submit(opener=opener, mode=models.SubmitMode.AUTO)
+
+    # then
+    assert [application.status for application in applications] == [models.ApplicationStatus.SENT] * 2
+    assert _statuses(job_store).count(models.JobStatus.PREPARED) == 1
+
+
+@pytest.mark.parametrize(
+    'opener_options',
+    [{'captcha_before': True}, {'outcome': form_browser.SubmitOutcome.CAPTCHA}, {'missing_required': ['School']}],
+)
+def test_forms_that_send_nothing_leave_the_per_run_cap_free(
+    submit, make_opener, add_prepared_job, monkeypatch, opener_options
+):
+    """Checks that a form that stopped before or at the click uses no slot, so the next jobs of the run still get one."""
+    # given
+    monkeypatch.setattr(settings, 'MAX_SUBMITS_PER_RUN', 2)
+    for external_id in ('1', '2', '3'):
+        add_prepared_job(external_id=external_id, company=f'Company{external_id}')
+    opener = make_opener(**opener_options)
+
+    # when
+    applications = submit(opener=opener, mode=models.SubmitMode.AUTO)
+
+    # then
+    assert len(applications) == 3
+    assert len(opener.urls) == 3
 
 
 def test_dry_run_ignores_the_daily_cap(submit, make_opener, add_prepared_job, monkeypatch):
@@ -1037,6 +1174,73 @@ def test_page_that_is_not_an_ats_form_goes_to_the_manual_queue_without_a_failure
         submit_command.NOT_AN_ATS_FORM_REASON,
     )
     assert _statuses(job_store) == [models.JobStatus.MANUAL]
+    assert job_store.add_submit_failure(job=job) == 1
+
+
+class FirstJobClosedOpener:
+    """Raise `JobClosedError` for the first link, then open the wrapped opener."""
+
+    def __init__(self, opener: FakeFormOpener):
+        self.opener = opener
+        self.calls = 0
+
+    @contextlib.contextmanager
+    def open_form(self, url: str):
+        self.calls += 1
+        if self.calls == 1:
+            raise form_browser.JobClosedError
+        with self.opener.open_form(url=url) as session:
+            yield session
+
+
+def test_closed_job_is_rejected_without_a_failure_and_the_other_jobs_go_on(
+    submit, make_opener, add_prepared_job, job_store
+):
+    """Checks that a closed job is rejected at once, is not retried, and does not stop the next job."""
+    # given
+    closed_job = add_prepared_job(external_id='1', company='Acme')
+    add_prepared_job(external_id='2', company='Globex')
+    opener = FirstJobClosedOpener(opener=make_opener())
+
+    # when
+    applications_done = submit(opener=opener, mode=models.SubmitMode.AUTO)
+
+    # then
+    assert [(item.status, item.reason) for item in applications_done] == [
+        (models.ApplicationStatus.MANUAL, submit_command.JOB_CLOSED_REASON),
+        (models.ApplicationStatus.SENT, None),
+    ]
+    assert _statuses(job_store) == [models.JobStatus.REJECTED, models.JobStatus.SENT]
+    assert job_store.add_submit_failure(job=closed_job) == 1
+
+
+def test_closed_job_found_while_planning_for_the_phone_is_rejected_with_the_reason(
+    job_store, add_prepared_job, make_fake_form_llm, make_profile
+):
+    """Checks that the night planning rejects a closed job instead of queueing it for the person."""
+    # given
+    job = add_prepared_job()
+    submitter = submit_command.Submitter(
+        profile=make_profile(),
+        cv_text='# Jane Doe',
+        answers_text='',
+        form_answers_text='first_name: Jane',
+        job_store=job_store,
+        llm_client=make_fake_form_llm(actions=FILL_ALL),
+        opener=FirstJobClosedOpener(opener=None),
+        mode=models.SubmitMode.DRY_RUN,
+        deadline=run_deadline.RunDeadline(seconds=3600),
+    )
+
+    # when
+    application = submitter.plan_for_phone(job=job)
+
+    # then
+    assert (application.status, application.reason) == (
+        models.ApplicationStatus.MANUAL,
+        submit_command.JOB_CLOSED_REASON,
+    )
+    assert _statuses(job_store) == [models.JobStatus.REJECTED]
     assert job_store.add_submit_failure(job=job) == 1
 
 

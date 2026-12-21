@@ -14,6 +14,7 @@ from . import applications, ats_forms, browser, form_mapper, form_reader, settin
 log = logging.getLogger(__name__)
 
 PAGE_LOAD_TIMEOUT_MS = 60_000
+JOB_CLOSED_STATUSES = frozenset({404, 410})
 FORM_APPEARS_TIMEOUT_MS = 15_000
 VISIBLE_FIELD_SELECTOR = 'input:not([type=hidden]):visible, textarea:visible, select:visible'
 # Pages that render on the server replace their form nodes once the scripts load.
@@ -27,6 +28,9 @@ CONFIRMATION_TIMEOUT_MS = 30_000
 UPLOAD_IN_PROGRESS_PATTERN = re.compile(r'^\s*uploading\s*(\.\.\.|…)?\s*(\d+\s*%)?\s*$', re.IGNORECASE)
 UPLOAD_ACTIONS = frozenset({form_mapper.FieldAction.UPLOAD_CV, form_mapper.FieldAction.UPLOAD_COVER_LETTER})
 VIEWPORT = {'width': 1280, 'height': 1024}
+# A long list that does not have the answer, such as a school list, offers "Other" or "Other (Not Listed)"
+OTHER_OPTION_SEARCH = 'Other'
+OTHER_OPTION_PATTERN = re.compile(r'^other\b', re.IGNORECASE)
 
 SUCCESS_TEXT_PATTERN = (
     r'thank you|thanks for applying|application (has been )?(submitted|received|sent)'
@@ -40,7 +44,15 @@ VALIDATION_TEXT_PATTERN = (
 SUBMIT_BUTTON_NAME = re.compile(r'submit|apply|send my application', re.IGNORECASE)
 COOKIE_BUTTON_ATTRIBUTE = 'data-autoapply-cookie'
 CODE_INPUT_ATTRIBUTE = 'data-autoapply-code'
-CODE_STEP_TEXT_PATTERN = r'verification code|security code|enter the \d+-character code'
+# Greenhouse shows the step in the language of the job board
+CODE_STEP_TEXT_PATTERN = (
+    r'verification code|security code|enter the \d+-character code'
+    r'|code de vérification|code de sécurité'
+    r'|código de verificación|código de seguridad|código de verificação|código de segurança'
+    r'|verificatiecode|beveiligingscode'
+    r'|bestätigungscode|verifizierungscode|sicherheitscode'
+    r'|codice di verifica|codice di sicurezza'
+)
 
 # A challenge is a visible frame of a captcha provider or a visible widget container. Turnstile draws its frame in a
 # closed shadow root, so the container is the only thing a script can see. An invisible widget has a hidden or empty one.
@@ -203,6 +215,10 @@ class SubmitNotClickedError(FormError):
 
 class UnfillableFieldError(Exception):
     """A field could not be filled; the field stays empty and the form goes on."""
+
+
+class JobClosedError(Exception):
+    """The ATS says the job is gone: an HTTP 404 or 410, or its "job not found" page."""
 
 
 class NotAnAtsFormError(Exception):
@@ -387,6 +403,36 @@ class PlaywrightFormSession:
         locator.click(timeout=FIELD_TIMEOUT_MS)
         self._page.get_by_role('option', name=value, exact=True).first.click(timeout=FIELD_TIMEOUT_MS)
 
+    def _select_by_search(self, locator: sync_api.Locator, value: str) -> None:
+        """Click the answer among the first options or find it by search; a list without it gets its "Other" option."""
+        answer_pattern = re.compile(rf'^{re.escape(" ".join(value.split()))}$', re.IGNORECASE)
+        searches = [('', answer_pattern), (value, answer_pattern), (OTHER_OPTION_SEARCH, OTHER_OPTION_PATTERN)]
+        for search, pattern in searches:
+            if self._click_searched_option(locator=locator, search=search, pattern=pattern):
+                return
+        raise UnfillableFieldError
+
+    def _click_searched_option(self, locator: sync_api.Locator, search: str, pattern: re.Pattern) -> bool:
+        """Type the search text (none: keep the first options) and click the first option that fits the pattern.
+
+        False when no such option shows up."""
+        locator.click(timeout=FIELD_TIMEOUT_MS)
+        locator.press('ControlOrMeta+a')
+        locator.press('Backspace')
+        locator.press_sequentially(search, delay=TYPING_DELAY_MS)
+        options = self._combobox_options(locator=locator)
+        try:
+            # The list shows its old options until the search result comes
+            sync_api.expect(options.first).to_contain_text(search, ignore_case=True, timeout=OPTIONS_APPEAR_TIMEOUT_MS)
+        except AssertionError:
+            return False
+        texts = [' '.join(text.split()) for text in options.all_inner_texts()]
+        matches = [index for index, text in enumerate(texts) if pattern.search(text)]
+        if not matches:
+            return False
+        options.nth(matches[0]).click(timeout=FIELD_TIMEOUT_MS)
+        return True
+
     def _type_into_combobox(self, locator: sync_api.Locator, value: str) -> None:
         """Type the city, wait for the options and click the best one; no such option means no answer.
 
@@ -431,6 +477,8 @@ class PlaywrightFormSession:
                 self._type_into_combobox(locator=locator, value=action.value)
             else:
                 locator.fill(action.value)
+        elif action.action == form_mapper.FieldAction.SELECT and field.searchable:
+            self._select_by_search(locator=locator, value=action.value)
         elif action.action == form_mapper.FieldAction.SELECT and field.kind == form_reader.FieldKind.SELECT:
             self._select(locator=locator, value=action.value)
         elif action.action == form_mapper.FieldAction.SELECT and field.kind == form_reader.FieldKind.BUTTON_GROUP:
@@ -476,7 +524,10 @@ class ChromiumFormOpener:
             page.set_default_timeout(FIELD_TIMEOUT_MS)
         try:
             with _form_errors(action='cannot open the form'):
-                page.goto(url, wait_until='domcontentloaded', timeout=PAGE_LOAD_TIMEOUT_MS)
+                response = page.goto(url, wait_until='domcontentloaded', timeout=PAGE_LOAD_TIMEOUT_MS)
+                is_gone = response is not None and response.status in JOB_CLOSED_STATUSES
+                if is_gone or ats_forms.is_job_not_found_page(page_url=page.url):
+                    raise JobClosedError
                 # Wait for a visible field: hidden inputs and cookie checkboxes can come first in the page
                 page.wait_for_selector(VISIBLE_FIELD_SELECTOR, timeout=FORM_APPEARS_TIMEOUT_MS)
             with contextlib.suppress(sync_api.TimeoutError):

@@ -56,11 +56,12 @@ READ_FORM_SCRIPT = """
     return '';
   };
   const nearbyLabel = (element) => {
+    // A select shows its options as text; that text does not name it
+    const ownText = element.tagName === 'SELECT' ? clean(element.innerText) : '';
     let node = element.parentElement;
     for (let depth = 0; node && depth < 3; depth += 1, node = node.parentElement) {
-      if (node.querySelectorAll('input, textarea, select').length === 1 && clean(node.innerText)) {
-        return clean(node.innerText);
-      }
+      const text = clean(clean(node.innerText).replace(ownText, ''));
+      if (node.querySelectorAll('input, textarea, select').length === 1 && text) return text;
     }
     return '';
   };
@@ -115,6 +116,13 @@ READ_FORM_SCRIPT = """
   const isGroupedCheckbox = (element) =>
     element.name !== '' &&
     document.querySelectorAll('input[type=checkbox][name="' + CSS.escape(element.name) + '"]').length > 1;
+  // Some forms give each box of one question its own name; the container then holds checkboxes only
+  const checkboxContainer = (element) => {
+    const container = element.closest('fieldset, [role=group]');
+    if (!container) return null;
+    const controls = [...container.querySelectorAll('input:not([type=hidden]), textarea, select')];
+    return controls.length > 1 && controls.every((control) => control.type === 'checkbox') ? container : null;
+  };
 
   // Not part of the application: the cookie notice and the country search of a phone field
   const isPageChrome = (element) =>
@@ -131,10 +139,11 @@ READ_FORM_SCRIPT = """
     const isTyped = ['file', 'radio', 'checkbox'].includes(type);
     if (!isTyped && !isVisible(element)) continue;
     if (isDummyInput(element, type) || buttonGroupHelpers.has(element) || isPageChrome(element)) continue;
-    const isGrouped = type === 'radio' || (type === 'checkbox' && isGroupedCheckbox(element));
+    const sharedContainer = type === 'checkbox' && !isGroupedCheckbox(element) ? checkboxContainer(element) : null;
+    const isGrouped = type === 'radio' || (type === 'checkbox' && (isGroupedCheckbox(element) || sharedContainer !== null));
     if (isGrouped) {
       const groups = type === 'radio' ? radioGroups : checkboxGroups;
-      const key = element.name || (type + '-' + counter);
+      const key = sharedContainer || element.name || (type + '-' + counter);
       if (!groups.has(key)) {
         groups.set(key, {kind: type === 'radio' ? 'radio' : 'checkbox_group', elements: [], fieldId: 'f' + counter});
         counter += 1;
@@ -148,13 +157,15 @@ READ_FORM_SCRIPT = """
     const kind = type === 'file' ? 'file' : type === 'checkbox' ? 'checkbox'
       : element.tagName === 'SELECT' ? 'select' : element.tagName === 'TEXTAREA' ? 'textarea' : 'text';
     const isCombobox = element.getAttribute('role') === 'combobox';
+    // A combobox that is a text box searches its list as the person types
+    const isSearchable = isCombobox && element.tagName === 'INPUT' && !element.readOnly;
     const label = (kind === 'file' && fileGroupLabel(element)) || ownLabel(element) || groupLabel(element) ||
       (kind === 'file' && labelBefore(element)) || nearbyLabel(element) ||
       textOfIds(element.getAttribute('aria-describedby')) ||
       clean(element.getAttribute('placeholder')) || clean(element.getAttribute('name'));
     const options = kind === 'select'
       ? [...element.options].filter((option) => option.value !== '').map((option) => clean(option.text)) : [];
-    fields.push({fieldId, label, kind, required: isRequired([element], label), options, isCombobox});
+    fields.push({fieldId, label, kind, required: isRequired([element], label), options, isCombobox, isSearchable});
   }
   for (const group of [...radioGroups.values(), ...checkboxGroups.values()]) {
     group.elements.forEach((element, index) => element.setAttribute(idAttribute, group.fieldId + '-' + index));
@@ -203,6 +214,8 @@ class FormField:
     kind: FieldKind
     required: bool
     options: list[str] = attr.Factory(list)
+    # A select that shows only its first options; typing searches the others
+    searchable: bool = False
 
 
 def locator_selector(field_id: str) -> str:
@@ -225,10 +238,19 @@ def _read_menu_options(page: sync_api.Page, field_id: str) -> list[str]:
 def _field(page: sync_api.Page, raw: dict) -> FormField:
     kind = FieldKind(raw['kind'])
     options = raw['options']
+    searchable = False
     if raw.get('isCombobox'):
         options = _read_menu_options(page=page, field_id=raw['fieldId'])
         kind = FieldKind.SELECT if options else FieldKind.TEXT
-    return FormField(field_id=raw['fieldId'], label=raw['label'], kind=kind, required=raw['required'], options=options)
+        searchable = raw['isSearchable'] and kind == FieldKind.SELECT
+    return FormField(
+        field_id=raw['fieldId'],
+        label=raw['label'],
+        kind=kind,
+        required=raw['required'],
+        options=options,
+        searchable=searchable,
+    )
 
 
 def read_form(page: sync_api.Page) -> list[FormField]:

@@ -21,6 +21,9 @@ class FormServer:
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self) -> None:
                 outer.gets.append(self.path)
+                if self.path.startswith('/closed'):
+                    self._answer(body=b'<html><body>Not found</body></html>', status=404)
+                    return
                 name = self.path.lstrip('/')
                 path = FORMS_DIR / name
                 body = path.read_bytes() if path.is_file() else b'<html><body></body></html>'
@@ -30,8 +33,8 @@ class FormServer:
                 outer.posts.append(self.rfile.read(int(self.headers['Content-Length'])))
                 self._answer(body=ERROR_PAGE if self.path == '/fail' else THANK_YOU_PAGE)
 
-            def _answer(self, body: bytes) -> None:
-                self.send_response(200)
+            def _answer(self, body: bytes, status: int = 200) -> None:
+                self.send_response(status)
                 self.send_header('Content-Type', 'text/html')
                 self.send_header('Content-Length', str(len(body)))
                 self.end_headers()

@@ -1,0 +1,37 @@
+<html><head><meta charset="utf-8"></head><body>
+<form method="post" action="/submit">
+  <label for="resume">Resume</label><input id="resume" name="resume" type="file">
+  <label for="school--0">School*</label>
+  <div id="school-value"></div>
+  <input id="school--0" type="text" role="combobox" aria-autocomplete="list" aria-controls="school-list" aria-expanded="false" aria-required="true">
+  <div role="listbox" id="school-list"></div>
+</form>
+<script>
+// Like the Greenhouse school list: it shows the first schools when opened and searches the whole list after typing
+const schools = ['Aalto University', 'Acadia University', 'Delft University of Technology', 'Other', 'Other (Not Listed)'];
+const input = document.getElementById('school--0');
+const list = document.getElementById('school-list');
+const show = (names) => {
+  list.innerHTML = '';
+  for (const name of names) {
+    const option = document.createElement('div');
+    option.setAttribute('role', 'option');
+    option.textContent = name;
+    option.addEventListener('click', () => {
+      document.getElementById('school-value').textContent = name;
+      input.value = '';
+      list.innerHTML = '';
+    });
+    list.appendChild(option);
+  }
+};
+input.addEventListener('click', () => show(schools.slice(0, 2)));
+input.addEventListener('keydown', (event) => { if (event.key === 'Escape') list.innerHTML = ''; });
+input.addEventListener('input', () => {
+  const search = input.value.toLowerCase();
+  setTimeout(() => {
+    if (input.value.toLowerCase() === search) show(schools.filter((name) => name.toLowerCase().includes(search)));
+  }, 300);
+});
+</script>
+</body></html>

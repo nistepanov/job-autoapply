@@ -49,6 +49,10 @@ NEW_COMPANIES_WINDOW = datetime.timedelta(days=1)
 
 APPLIED_STATUSES = (models.ApplicationStatus.FILLED, models.ApplicationStatus.SENT)
 
+SERVER_SENDS_FORM_RANK = 0
+PERSON_SENDS_FORM_RANK = 1
+NO_KNOWN_FORM_RANK = 2
+
 
 @attr.s(kw_only=True, auto_attribs=True)
 class ScoredJob:
@@ -212,6 +216,21 @@ def spread_over_companies(jobs: list[models.Job]) -> list[models.Job]:
         jobs_by_company.setdefault(submit_command.normalize_company(name=job.company), []).append(job)
     turns = itertools.zip_longest(*jobs_by_company.values())
     return [job for turn in turns for job in turn if job is not None]
+
+
+def form_rank(job: models.Job) -> int:
+    """Forms the server sends first, then captcha forms for the person, then jobs without a known form."""
+    if job.source in settings.AUTO_SUBMIT_SOURCES:
+        return SERVER_SENDS_FORM_RANK
+    if job.source in ats_forms.CAPTCHA_SOURCES:
+        return PERSON_SENDS_FORM_RANK
+    return NO_KNOWN_FORM_RANK
+
+
+def scoring_rank(job: models.Job, profile: models.Profile) -> tuple[bool, bool, int]:
+    """Score jobs with a known form first: those in a priority location, then the others, each by form rank."""
+    rank = form_rank(job=job)
+    return rank == NO_KNOWN_FORM_RANK, not job_filter.is_priority_location(job=job, profile=profile), rank
 
 
 def best_job_per_company(jobs: list[models.Job], cooled_companies: set[str]) -> list[models.Job]:
@@ -624,8 +643,8 @@ def prepare_jobs(
     summary: RunSummary,
     failures_in_row: int,
     deadline: run_deadline.RunDeadline,
-) -> None:
-    """Prepare the best scored jobs the server can send; a failed job stays scored for the next run."""
+) -> int:
+    """Prepare the best scored jobs the server can send; a failed job stays scored. Return the LLM failures in a row."""
     server_jobs = [
         job
         for job in ready_form_jobs(job_store=job_store, summary=summary, profile=profile)
@@ -637,11 +656,11 @@ def prepare_jobs(
     for job in jobs:
         if deadline.expired():
             log.warning("run deadline reached, the other jobs wait for the next run")
-            return
+            break
         if failures_in_row >= settings.MAX_LLM_FAILURES_IN_ROW:
             log.warning("stop preparing after %s failures in a row", failures_in_row)
             summary.llm_stopped = True
-            return
+            break
         try:
             prepare_job(
                 job=job,
@@ -661,6 +680,7 @@ def prepare_jobs(
             summary.llm_stopped = summary.llm_stopped or failures_in_row >= settings.MAX_LLM_FAILURES_IN_ROW
         else:
             failures_in_row = 0
+    return failures_in_row
 
 
 def submit_jobs(
@@ -801,6 +821,8 @@ def run(
             job for job in kept_jobs if submit_command.normalize_company(name=job.company) not in cooled_companies
         ]
     )
+    # A stable sort keeps the turns over companies inside each rank
+    kept_jobs = sorted(kept_jobs, key=lambda job: scoring_rank(job=job, profile=profile))
     kept_jobs = keep_jobs_of_big_companies(
         jobs=kept_jobs, profile=profile, job_store=job_store, llm_client=llm_client, summary=summary, deadline=deadline
     )
@@ -819,21 +841,8 @@ def run(
         profile=profile, job_store=job_store, llm_client=llm_client, summary=summary, deadline=deadline
     )
     log_phase_done(phase='company_size')
-    failures_in_row = hand_over_captcha_jobs(
-        profile=profile,
-        cv_text=cv_text,
-        answers_text=answers_text,
-        form_answers_text=form_answers_text,
-        job_store=job_store,
-        llm_client=llm_client,
-        cv_renderer=cv_renderer,
-        letter_renderer=letter_renderer,
-        form_opener=form_opener,
-        summary=summary,
-        failures_in_row=failures_in_row,
-        deadline=deadline,
-    )
-    prepare_jobs(
+    # Forms the server sends go first, so the LLM limit or the deadline cuts the hand-overs, not the sends
+    failures_in_row = prepare_jobs(
         profile=profile,
         cv_text=cv_text,
         answers_text=answers_text,
@@ -859,5 +868,20 @@ def run(
         code_source=code_source,
     )
     log_phase_done(phase='submit')
+    hand_over_captcha_jobs(
+        profile=profile,
+        cv_text=cv_text,
+        answers_text=answers_text,
+        form_answers_text=form_answers_text,
+        job_store=job_store,
+        llm_client=llm_client,
+        cv_renderer=cv_renderer,
+        letter_renderer=letter_renderer,
+        form_opener=form_opener,
+        summary=summary,
+        failures_in_row=failures_in_row,
+        deadline=deadline,
+    )
+    log_phase_done(phase='hand_over')
     summary.pending_count = len(job_store.pending())
     print_summary(summary=summary)

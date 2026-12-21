@@ -274,3 +274,30 @@ def test_different_number_with_a_scale_word_is_a_new_fact():
 
     # then
     assert new_tokens == ['6m']
+
+
+def test_number_with_dots_as_thousands_separator_is_not_a_new_fact():
+    """Checks that a Spanish or German form may write the salary 80000 as 80.000."""
+    # when
+    new_tokens = fact_check.find_new_tokens(source='Salary expectation: 80000 EUR', generated='80.000 EUR')
+
+    # then
+    assert new_tokens == []
+
+
+def test_phone_number_without_its_country_code_is_not_a_new_fact():
+    """Checks that a phone field with its own country box may take only the national part of the saved number."""
+    # when
+    new_tokens = fact_check.find_new_tokens(source='phone: "+15550123456"', generated='5550123456')
+
+    # then
+    assert new_tokens == []
+
+
+def test_short_end_of_a_known_number_is_still_a_new_fact():
+    """Checks that the phone rule does not let a short number pass only because a long known number ends with it."""
+    # when
+    new_tokens = fact_check.find_new_tokens(source='phone: "+15550123456"', generated='Cut costs by 3456 EUR.')
+
+    # then
+    assert new_tokens == ['3456']

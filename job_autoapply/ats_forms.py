@@ -169,6 +169,13 @@ def is_own_site_form(requested_url: str, page_hostname: str | None) -> bool:
     )
 
 
+def is_job_not_found_page(page_url: str) -> bool:
+    """Check for the page a Greenhouse board shows in place of a closed job."""
+    parsed = urllib.parse.urlsplit(page_url)
+    query = urllib.parse.parse_qs(parsed.query)
+    return parsed.hostname in boards.GREENHOUSE_HOSTS and 'true' in query.get('error', [])
+
+
 def is_form_host(hostname: str | None) -> bool:
     """Check that a page host belongs to one of the supported ATS platforms."""
     if hostname is None:

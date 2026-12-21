@@ -28,6 +28,7 @@ NOT_A_FORM_REASON = "apply on the site"
 NO_FORM_LINK_REASON = "apply on the site: the apply link has no known form"
 NOT_AN_ATS_FORM_REASON = "apply on the site: the page is not an application form"
 CAPTCHA_REASON = "captcha"
+JOB_CLOSED_REASON = "the job is closed"
 SKIPPED_REASON = "removed by the person"
 UNKNOWN_QUESTION_REASON_PREFIX = "unknown question: "
 FORM_NEEDS_CORRECTIONS_REASON = "the form needs corrections"
@@ -42,6 +43,8 @@ FAILED_REASON_PREFIX = "failed: "
 # An unconfirmed submit may have been sent, so it counts for the limits like a sent one
 LIMIT_STATUSES = (models.ApplicationStatus.SENT, models.ApplicationStatus.UNCONFIRMED)
 VACANCY_STATUSES = (*LIMIT_STATUSES, models.ApplicationStatus.FILLED)
+# A form uses a slot of the per-run cap only if it was sent, may have been sent, or was filled in dry run
+RUN_CAP_STATUSES = (*LIMIT_STATUSES, models.ApplicationStatus.FILLED)
 
 
 def daily_cap_reached(sent_applications: list[models.Application], now: datetime.datetime) -> bool:
@@ -212,6 +215,10 @@ class PlanRejectedError(Exception):
     """The form cannot be planned: a required question has no answer or an answer failed the fact check."""
 
 
+# Errors that end the attempt on one form; the error decides what happens to the job
+NOT_SENT_ERRORS = (form_browser.NotAnAtsFormError, form_browser.JobClosedError, form_browser.FormError, PlanRejectedError)
+
+
 @attr.s(kw_only=True, auto_attribs=True)
 class Submitter:
     """Fill and send the forms of prepared jobs, one browser page at a time."""
@@ -263,7 +270,7 @@ class Submitter:
 
     def _submit_forms(self, jobs: list[models.Job]) -> list[models.Application]:
         results: list[models.Application] = []
-        attempts = 0
+        sent_or_filled_forms = 0
         max_forms = settings.MAX_SUBMITS_PER_RUN if self.max_forms is None else self.max_forms
         failures_in_row = 0
         attempted_companies: set[str] = set()
@@ -271,7 +278,7 @@ class Submitter:
             if self.deadline.expired():
                 log.warning("run deadline reached, the other jobs wait for the next run")
                 break
-            if attempts >= max_forms:
+            if sent_or_filled_forms >= max_forms:
                 log.info("submit cap reached, the other jobs wait for the next run")
                 break
             now = datetime.datetime.now(tz=datetime.timezone.utc)
@@ -302,7 +309,6 @@ class Submitter:
                 no_link = self._new_application(job=job, reason=NO_FORM_LINK_REASON)
                 results.append(self._record(job=job, application=no_link))
                 continue
-            attempts += 1
             attempted_companies.add(company)
             self.announce(f"{job.company} | {job.title}: opening the form")
             try:
@@ -316,6 +322,8 @@ class Submitter:
                 continue
             failures_in_row = failures_in_row + 1 if application.status == models.ApplicationStatus.FAILED else 0
             results.append(self._record(job=job, application=application))
+            if application.status in RUN_CAP_STATUSES:
+                sent_or_filled_forms += 1
             if failures_in_row >= settings.MAX_LLM_FAILURES_IN_ROW:
                 log.warning("stop submitting after %s failures in a row", failures_in_row)
                 break
@@ -341,8 +349,15 @@ class Submitter:
         elif application.status == models.ApplicationStatus.FAILED:
             self._record_form_failure(job=job, application=application)
         else:
-            self.job_store.mark_manual(job=job, reason=manual_reason(application=application))
+            self._mark_not_sent(job=job, application=application)
         return application
+
+    def _mark_not_sent(self, job: models.Job, application: models.Application) -> None:
+        """A closed job is rejected, as the person has nothing to do; any other job waits in the manual queue."""
+        if application.reason == JOB_CLOSED_REASON:
+            self.job_store.mark_rejected(job=job, reason=JOB_CLOSED_REASON)
+        else:
+            self.job_store.mark_manual(job=job, reason=manual_reason(application=application))
 
     def _record_form_failure(self, job: models.Job, application: models.Application) -> None:
         """A form that was not sent stays queued; after several failed runs it waits for the person. A captcha waits at once."""
@@ -358,12 +373,14 @@ class Submitter:
         try:
             with self.opener.open_form(url=form_url) as session:
                 return self._fill_and_send(session=session, job=job, files_dir=files_dir)
-        except (form_browser.NotAnAtsFormError, form_browser.FormError, PlanRejectedError) as error:
+        except NOT_SENT_ERRORS as error:
             return self._application_for_error(job=job, error=error)
 
     def _application_for_error(self, job: models.Job, error: Exception) -> models.Application:
         if isinstance(error, form_browser.NotAnAtsFormError):
             return self._new_application(job=job, reason=NOT_AN_ATS_FORM_REASON)
+        if isinstance(error, form_browser.JobClosedError):
+            return self._new_application(job=job, reason=JOB_CLOSED_REASON)
         if isinstance(error, PlanRejectedError):
             return self._new_application(job=job, reason=str(error))
         return self._new_application(job=job, status=models.ApplicationStatus.FAILED, reason=str(error))
@@ -381,7 +398,7 @@ class Submitter:
         try:
             with self.opener.open_form(url=form_url) as session:
                 plan = self._plan_form(session=session, job=job, files_dir=files_dir, use_saved_plan=False)
-        except (form_browser.NotAnAtsFormError, form_browser.FormError, PlanRejectedError) as error:
+        except NOT_SENT_ERRORS as error:
             failure = self._application_for_error(job=job, error=error)
             return self._record_phone_plan_failure(job=job, application=failure)
         applications.save_form_plan(job_dir=files_dir, plan=plan)
@@ -389,7 +406,7 @@ class Submitter:
 
     def _record_phone_plan_failure(self, job: models.Job, application: models.Application) -> models.Application:
         self.job_store.save_application(application=application)
-        self.job_store.mark_manual(job=job, reason=manual_reason(application=application))
+        self._mark_not_sent(job=job, application=application)
         return application
 
     def _plan_form(
@@ -414,19 +431,29 @@ class Submitter:
             form_answers=self.form_answers_text,
             answers_text=self.answers_text,
         )
-        plan = form_mapper.plan_form(fields=fields, context=context, llm=self.llm_client)
-        if plan.unanswerable_required:
-            raise PlanRejectedError(f"no answer for: {'; '.join(plan.unanswerable_required)}")
-        problems = form_mapper.find_problems(plan=plan, source_text=context.known_facts)
-        if not problems:
-            problems = form_mapper.find_unsupported_answers(
-                plan=plan, fields=fields, context=context, llm=self.llm_client
-            )
+        plan, problems = self._plan_and_check(fields=fields, context=context, problems=[])
+        if problems and not self.deadline.expired():
+            log.info("form fact check failed, planning once more job=%s problems=%s", job.key, problems)
+            plan, problems = self._plan_and_check(fields=fields, context=context, problems=problems)
         if problems:
             raise PlanRejectedError(fact_check.failure_reason(problems=problems))
         applications.save_form_answers(job_dir=files_dir, plan=plan, fields=fields)
         applications.save_form_fields(job_dir=files_dir, fields=fields)
         return plan
+
+    def _plan_and_check(
+        self, fields: list[form_reader.FormField], context: form_mapper.FormContext, problems: list[str]
+    ) -> tuple[form_mapper.FormPlan, list[str]]:
+        """Plan the form, tell the LLM the earlier problems, and return the plan with the problems found in it."""
+        plan = form_mapper.plan_form(fields=fields, context=context, llm=self.llm_client, problems=problems)
+        if plan.unanswerable_required:
+            raise PlanRejectedError(f"no answer for: {'; '.join(plan.unanswerable_required)}")
+        found = form_mapper.find_problems(plan=plan, source_text=context.known_facts)
+        if not found:
+            found = form_mapper.find_unsupported_answers(
+                plan=plan, fields=fields, context=context, llm=self.llm_client
+            )
+        return plan, found
 
     def _fill_and_send(
         self, session: form_browser.FormSession, job: models.Job, files_dir: pathlib.Path

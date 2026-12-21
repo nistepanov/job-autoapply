@@ -11,6 +11,7 @@ current_country: Netherlands
 citizenship: Exampleland
 needs_visa_sponsorship_where_visa_needed: "Yes"
 needs_visa_sponsorship_where_no_visa_needed: "No"
+needs_visa_sponsorship_in_current_country: "No"   # for "the country you currently reside in"
 willing_to_relocate: "Yes"
 willing_to_travel: "Yes, up to 10%"
 remote_ok: "Yes"
@@ -18,9 +19,19 @@ notice_period: 1 month
 earliest_start_date: 1 month after the offer
 salary_expectations_note: Open to discuss, based on the total package
 how_did_you_hear: Company careers page
+
+# Screening questions: the person chose these answers.
+previously_applied_or_worked_at_this_company: "No"
+non_compete_or_other_restrictive_agreement: "No"   # non-compete, non-solicit or another agreement that limits a new job
+needs_interview_accommodations: "No"
+relatives_employed_at_this_company: "No"   # spouse, parent, child or sibling who works at the company
+holds_public_administration_role: "No"
+consents_to_interview_recording: "No"   # recording or transcribing interviews, for example with BrightHire
 eeo_answer: Prefer not to say
 # Gender questions get this answer; leave it empty to decline them like the other EEO questions
 gender: ""
 english_level: Fluent (C1)
 years_of_experience: 8
 field_of_study: Computer Science
+school: Example Technical University   # for a single "School" field
+contract_type: Permanent contract   # the type of contract the candidate looks for

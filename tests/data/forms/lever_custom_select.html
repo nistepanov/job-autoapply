@@ -1,0 +1,12 @@
+<html><head><meta charset="utf-8"></head><body>
+<form novalidate method="post" action="/submit" enctype="multipart/form-data">
+  <ul>
+    <li class="application-question"><div class="application-label">Which location are you applying for?<span class="required"> ✱</span></div><div class="application-field"><div class="application-dropdown"><select name="opportunityLocationId" required><option value="">Select...</option><option value="serbia">Flexible - Serbia</option><option value="spain">Flexible, Spain</option></select></div></div></li>
+    <li class="application-question resume"><label><div class="application-label">Resume/CV <span class="required">✱</span></div><div class="application-field"><input name="resume" type="file"></div></label></li>
+  </ul>
+  <ul>
+    <li class="application-question custom-question"><div><div class="application-label full-width dropdown"><div class="text">Are you currently authorized to work for any employer in the country outlined for this job?<span class="required">✱</span></div></div><div class="application-field full-width required-field"><div class="application-dropdown"><select name="cards[ecea9e95][field0]" required><option value="">Select...</option><option value="Yes">Yes</option><option value="No">No</option></select></div></div></div></li>
+  </ul>
+  <button type="submit">Submit application</button>
+</form>
+</body></html>

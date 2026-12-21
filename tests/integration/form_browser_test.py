@@ -231,6 +231,78 @@ def test_menu_options_and_checkbox_group_are_read_and_filled(opener, form_server
     assert b'name="skills"\r\n\r\njava' not in body
 
 
+def test_page_answered_with_404_raises_job_closed_error(opener, form_server):
+    """Checks that a closed job (HTTP 404) is told apart from a slow or broken form."""
+    # when / then
+    with pytest.raises(form_browser.JobClosedError):
+        with opener.open_form(url=form_server.url('closed.html')):
+            pass
+
+
+def test_checkboxes_with_own_names_inside_one_group_are_read_as_one_question(opener, form_server, tmp_path):
+    """Checks a Workable question whose boxes have different names: one group with the question, filled by option."""
+    # given
+    action = form_mapper.FieldAction
+
+    # when
+    with opener.open_form(url=form_server.url('workable_checkbox_group.html')) as session:
+        fields = session.read_fields()
+        plan = form_mapper.FormPlan(
+            actions=[form_mapper.FormAction(field_id='f0', action=action.CHECK_OPTIONS, value='Javascript')],
+            unanswerable_required=[],
+        )
+        session.fill(plan=plan, cv_path=tmp_path / 'cv.pdf', cover_letter_path=None)
+        session.submit()
+
+    # then
+    kind = form_reader.FieldKind
+    question = (
+        'Legacy Mindset: In addition to Python, which of the following languages have you worked with '
+        'in a professional production environment?'
+    )
+    assert [(field.label, field.kind, field.required, field.options) for field in fields] == [
+        (question, kind.CHECKBOX_GROUP, True, ['PHP', 'Javascript', 'Perl', 'None of the above - Other']),
+        ('Resume', kind.FILE, False, []),
+    ]
+    [body] = form_server.posts
+    assert b'name="6256479"' in body
+    assert b'name="6256478"' not in body
+    assert b'name="6256480"' not in body
+    assert b'name="6256481"' not in body
+
+
+def test_select_without_a_label_element_is_named_by_the_question_next_to_it_not_by_its_options(opener, form_server):
+    """Checks a Lever select whose question is in a sibling block: the options text must not become the label."""
+    # when
+    with opener.open_form(url=form_server.url('lever_custom_select.html')) as session:
+        fields = session.read_fields()
+
+    # then
+    kind = form_reader.FieldKind
+    question = 'Are you currently authorized to work for any employer in the country outlined for this job?✱'
+    assert [(field.label, field.kind, field.required, field.options) for field in fields] == [
+        ('Which location are you applying for? ✱', kind.SELECT, True, ['Flexible - Serbia', 'Flexible, Spain']),
+        ('Resume/CV ✱', kind.FILE, True, []),
+        (question, kind.SELECT, True, ['Yes', 'No']),
+    ]
+
+
+def test_consent_checkboxes_in_a_fieldset_section_with_other_controls_stay_plain_checkboxes(opener, form_server):
+    """Checks that a section holding a text input does not turn its separate consent boxes into one group."""
+    # when
+    with opener.open_form(url=form_server.url('fieldset_section_with_consents.html')) as session:
+        fields = session.read_fields()
+
+    # then
+    kind = form_reader.FieldKind
+    assert [(field.label, field.kind) for field in fields] == [
+        ('Full name', kind.TEXT),
+        ('I accept the terms', kind.CHECKBOX),
+        ('Send me the newsletter', kind.CHECKBOX),
+        ('Resume', kind.FILE),
+    ]
+
+
 def test_yes_no_buttons_are_read_as_one_choice_field_and_the_helper_checkbox_is_skipped(opener, form_server):
     """Checks that Ashby-style Yes / No buttons become one required choice field with the question as its label."""
     # when
@@ -305,6 +377,48 @@ def test_location_combobox_is_typed_and_the_option_with_the_city_is_picked(opene
     assert (location.kind, location.required) == (form_reader.FieldKind.TEXT, True)
     assert typed == 'Berlin, Germany'
     assert 'Location' not in missing
+
+
+def test_searchable_select_is_read_as_a_select_with_the_options_it_shows_first(opener, form_server):
+    """Checks that a list which searches after typing is marked, so its first options are not taken for all of them."""
+    # when
+    with opener.open_form(url=form_server.url('greenhouse_school_select.html')) as session:
+        [school] = [field for field in session.read_fields() if field.label == 'School*']
+
+    # then
+    assert (school.kind, school.options, school.searchable) == (
+        form_reader.FieldKind.SELECT,
+        ['Aalto University', 'Acadia University'],
+        True,
+    )
+
+
+@pytest.mark.parametrize(
+    ('answer', 'picked'),
+    [
+        ('Delft University of Technology', 'Delft University of Technology'),
+        ('Atlantis Institute of Technology', 'Other'),
+    ],
+)
+def test_searchable_select_finds_the_answer_by_search_or_picks_other(opener, form_server, monkeypatch, answer, picked):
+    """Checks that a school past the first options is found by typing, and a school the list lacks gets "Other"."""
+    # given
+    monkeypatch.setattr(form_browser, 'OPTIONS_APPEAR_TIMEOUT_MS', 1500)
+
+    # when
+    with opener.open_form(url=form_server.url('greenhouse_school_select.html')) as session:
+        [school] = [field for field in session.read_fields() if field.label == 'School*']
+        plan = form_mapper.FormPlan(
+            actions=[form_mapper.FormAction(field_id=school.field_id, action=form_mapper.FieldAction.SELECT, value=answer)],
+            unanswerable_required=[],
+        )
+        session.fill(plan=plan, cv_path=None, cover_letter_path=None)
+        shown = session._page.locator('#school-value').inner_text()
+        missing = session.missing_required()
+
+    # then
+    assert shown == picked
+    assert 'School*' not in missing
 
 
 def test_location_combobox_without_a_matching_option_stays_unanswered(opener, form_server, monkeypatch):

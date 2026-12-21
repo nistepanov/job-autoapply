@@ -37,15 +37,16 @@ CLAIMS_SCHEMA = {
 }
 
 
-THOUSANDS_PATTERN = re.compile(r'\d{1,3}(?:,\d{3})+')
+THOUSANDS_PATTERN = re.compile(r'\d{1,3}(?:,\d{3})+|\d{1,3}(?:\.\d{3})+')
 NUMBER_SUFFIXES = {'k': 1_000, 'm': 1_000_000, 'b': 1_000_000_000}
+PHONE_NATIONAL_NUMBER_MIN_DIGITS = 7
 
 
 def normalize_token(token: str) -> str:
-    """Write a number one way, so 150k+, 150k and 150,000 count as the same fact."""
+    """Write a number one way, so 150k+, 150k, 150,000 and 150.000 count as the same fact."""
     core = token.lower().rstrip('+')
     if THOUSANDS_PATTERN.fullmatch(core):
-        return core.replace(',', '')
+        return core.replace(',', '').replace('.', '')
     if core[-1:] in NUMBER_SUFFIXES and core[:-1].replace('.', '', 1).isdigit():
         return str(round(float(core[:-1]) * NUMBER_SUFFIXES[core[-1]]))
     return core
@@ -71,11 +72,21 @@ def _headings(text: str) -> list[str]:
     return [line.strip() for line in text.splitlines() if line.startswith(HEADING_PREFIX)]
 
 
+def _is_known(token: str, known_tokens: set[str]) -> bool:
+    """Tell whether the source has the token; a long number may also be a saved phone number without its country code."""
+    normalized = normalize_token(token=token)
+    if normalized in known_tokens:
+        return True
+    if not normalized.isdigit() or len(normalized) < PHONE_NATIONAL_NUMBER_MIN_DIGITS:
+        return False
+    return any(known.endswith(normalized) for known in known_tokens)
+
+
 def find_new_tokens(source: str, generated: str) -> list[str]:
     """Return numbers, e-mails, URLs and `###` headings of the generated text that the source does not have."""
     known_tokens = {normalize_token(token=token) for token in _tokens(text=source)}
     known_headings = set(_headings(text=source))
-    new_tokens = [token for token in _tokens(text=generated) if normalize_token(token=token) not in known_tokens]
+    new_tokens = [token for token in _tokens(text=generated) if not _is_known(token=token, known_tokens=known_tokens)]
     new_headings = [heading for heading in _headings(text=generated) if heading not in known_headings]
     return list(dict.fromkeys([*new_tokens, *new_headings]))
 

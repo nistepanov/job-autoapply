@@ -259,3 +259,20 @@ def test_factorial_form_is_accepted_only_on_the_current_host_of_its_own_link(req
 
     # then
     assert actual == expected
+
+
+@pytest.mark.parametrize(
+    ('page_url', 'expected'),
+    [
+        ('https://job-boards.greenhouse.io/telnyx54?error=true', True),
+        ('https://job-boards.greenhouse.io/telnyx54/jobs/8231429003', False),
+        ('https://jobs.example.com/telnyx54?error=true', False),
+    ],
+)
+def test_job_not_found_page_is_a_greenhouse_page_with_the_error_parameter(page_url, expected):
+    """Checks that only a Greenhouse page with `error=true` counts as the page of a closed job."""
+    # when
+    actual = ats_forms.is_job_not_found_page(page_url=page_url)
+
+    # then
+    assert actual == expected

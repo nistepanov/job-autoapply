@@ -153,6 +153,7 @@ def test_every_run_phase_logs_its_peak_memory(run, make_fake_llm, caplog):
         'phase=company_size',
         'phase=prepare',
         'phase=submit',
+        'phase=hand_over',
     ]
 
 
@@ -717,6 +718,61 @@ def test_score_cap_covers_as_many_companies_as_possible(run, make_fake_llm, monk
 
     # then
     assert summary.scored_company_count == 2
+
+
+@pytest.mark.parametrize(('auto_source', 'expected_company'), [('greenhouse', 'Acme'), ('ashby', 'Globex')])
+def test_score_cap_goes_first_to_jobs_whose_form_the_server_sends(
+    auto_source, expected_company, run, make_fake_llm, monkeypatch
+):
+    """Checks that a small score cap is spent on forms the server can send, because only they become sends."""
+    # given
+    monkeypatch.setattr(settings, 'MAX_SCORES_PER_RUN', 1)
+    monkeypatch.setattr(settings, 'AUTO_SUBMIT_SOURCES', [auto_source])
+
+    # when
+    summary = run(make_fake_llm([_answer()]))
+
+    # then
+    assert [scored.company for scored in summary.scored] == [expected_company]
+
+
+def test_captcha_form_is_scored_before_a_job_without_a_known_form(monkeypatch, make_profile):
+    """Checks that a job the person can send in one click comes before a job that has no form we know."""
+    # given
+    monkeypatch.setattr(settings, 'AUTO_SUBMIT_SOURCES', ['greenhouse'])
+    jobs = [_job('Initech', '1'), _job('Globex', '2'), _job('Acme', '3')]
+    jobs[0].source = models.SourceKind.LINKEDIN
+    jobs[1].source = models.SourceKind.ASHBY
+    profile = make_profile()
+
+    # when
+    ordered = sorted(jobs, key=lambda job: run_command.scoring_rank(job=job, profile=profile))
+
+    # then
+    assert [job.company for job in ordered] == ['Acme', 'Globex', 'Initech']
+
+
+def test_job_with_a_form_in_a_priority_location_is_scored_before_the_server_forms_of_other_places(
+    monkeypatch, make_profile
+):
+    """Checks that the score cap goes first to the places the person wants most, but never to a job with no known form."""
+    # given
+    monkeypatch.setattr(settings, 'AUTO_SUBMIT_SOURCES', ['greenhouse'])
+    jobs = [_job('Initech', '1'), _job('Globex', '2'), _job('Acme', '3')]
+    jobs[0].location = 'Amsterdam'
+    jobs[0].source = models.SourceKind.LINKEDIN
+    jobs[1].location = 'London'
+    jobs[2].location = 'Amsterdam'
+    jobs[2].source = models.SourceKind.ASHBY
+    profile = make_profile(
+        locations=[models.Location(country='Netherlands', aliases=['Amsterdam'], priority=True), models.Location(city='London')]
+    )
+
+    # when
+    ordered = sorted(jobs, key=lambda job: run_command.scoring_rank(job=job, profile=profile))
+
+    # then
+    assert [job.company for job in ordered] == ['Acme', 'Globex', 'Initech']
 
 
 def test_scoring_uses_its_own_llm_and_the_other_steps_use_the_main_one(run, make_fake_llm, monkeypatch):
@@ -1654,3 +1710,25 @@ def test_without_a_minimum_every_job_goes_to_scoring_without_size_questions(job_
     # then
     assert _size_prompts(fake_llm) == []
     assert kept_jobs == jobs
+
+
+def test_llm_limit_cuts_the_hand_overs_and_not_the_jobs_the_server_sends(run, make_fake_llm, phone_flow, monkeypatch):
+    """Checks that the one tailoring left before the LLM limit goes to a form the server sends, not to a captcha job."""
+    # given
+    monkeypatch.setattr(settings, 'SUBMIT_MODE', models.SubmitMode.DRY_RUN)
+    monkeypatch.setattr(settings, 'SCORE_THRESHOLD', 70)
+    monkeypatch.setattr(settings, 'AUTO_SUBMIT_SOURCES', ['greenhouse'])
+    # The test is about preparing, so no form is opened
+    monkeypatch.setattr(settings, 'MAX_SUBMITS_PER_RUN', 0)
+    fake_llm = make_fake_llm(
+        [_answer(score=90)] * 3,
+        tailoring=[_tailoring(), *[llm.LlmError('limit')] * 3],
+        claims=[NO_UNSUPPORTED_CLAIMS],
+    )
+
+    # when
+    summary = run(fake_llm)
+
+    # then
+    assert [item.company for item in summary.prepared] == ['Acme']
+    assert summary.hand_overs == []

@@ -180,11 +180,15 @@ CODE_FORM_ACTIONS = [
 ]
 
 
-@pytest.mark.parametrize('form_name', ['email_code_step.html', 'email_code_step_single_input.html'])
+@pytest.mark.parametrize(
+    'form_name', ['email_code_step.html', 'email_code_step_single_input.html', 'email_code_step_french.html']
+)
 def test_code_step_after_the_first_click_is_answered_with_the_mailed_code_and_the_second_click_is_sent(
     run_submitter, form_name
 ):
-    """Checks the whole path in a real browser: the code goes into the boxes, one character each or all in one."""
+    """Checks the whole path in a real browser: the code goes into the boxes, one character each or all in one.
+
+    The step is found also when the page is not in English."""
     # when
     [application], _, _ = run_submitter(
         form_name, models.SubmitMode.AUTO, CODE_FORM_ACTIONS, code_source=FakeCodeSource(code='Ab3dE9fG')

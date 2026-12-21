@@ -1,0 +1,28 @@
+<html><head><meta charset="utf-8"></head><body>
+<input id="resume" type="file"><input id="name">
+<div id="code-step" hidden>
+  <p>Un code de vérification a été envoyé à jane@example.com. Pour envoyer votre candidature, saisissez le code à 8 caractères pour confirmer que vous êtes un être humain.</p>
+  <label>Code de sécurité</label>
+  <div id="code-inputs"><input type="text" maxlength="1" aria-label="Caractère 1"><input type="text" maxlength="1" aria-label="Caractère 2"><input type="text" maxlength="1" aria-label="Caractère 3"><input type="text" maxlength="1" aria-label="Caractère 4"><input type="text" maxlength="1" aria-label="Caractère 5"><input type="text" maxlength="1" aria-label="Caractère 6"><input type="text" maxlength="1" aria-label="Caractère 7"><input type="text" maxlength="1" aria-label="Caractère 8"></div>
+</div>
+<button type="submit" id="send">Envoyer ma candidature</button>
+<div id="result"></div>
+<script>
+const expectedCode = 'Ab3dE9fG';
+let step = 0;
+const enteredCode = () => [...document.querySelectorAll('#code-inputs input')].map((input) => input.value).join('');
+document.getElementById('send').addEventListener('click', (event) => {
+  event.preventDefault();
+  setTimeout(() => {
+    if (step === 0) {
+      step = 1;
+      document.getElementById('code-step').hidden = false;
+    } else if (enteredCode() === expectedCode) {
+      // Greenhouse opens its confirmation page after the send
+      history.pushState({}, '', location.pathname + '?step=confirmation');
+      document.getElementById('result').textContent = 'Merci pour votre candidature';
+    }
+  }, 200);
+});
+</script>
+</body></html>
